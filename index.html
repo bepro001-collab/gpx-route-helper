@@ -133,6 +133,8 @@
     .result-btns button:nth-child(1):hover { background: #f0fdf4; color: #16a34a; }
     .result-btns button:nth-child(2):hover { background: #fffbeb; color: #d97706; }
     .result-btns button:nth-child(3):hover { background: #fef2f2; color: #dc2626; }
+    .search-group-title { font-size: 10px; font-weight: 600; color: #6b7280; padding: 4px 2px 0; flex-shrink: 0; }
+    #search-results > * { flex-shrink: 0; }   /* 결과가 많아도 항목이 눌려 찌그러지지 않고 스크롤되게 */
     .no-results     { font-size: 12px; color: #888; text-align: center; padding: 10px 0; }
     .search-loading {
       font-size: 11px; color: #6366f1; text-align: center; padding: 8px 0;
@@ -162,13 +164,43 @@
       color: #166534; background: #f0fdf4; border-radius: 8px; padding: 7px 10px;
     }
     #excel-status.err { color: #b91c1c; background: #fef2f2; }
+    #excel-status { white-space: pre-line; }
 
     /* 장소명 (엑셀·검색에서 가져온 이름) */
+    .name-row { display: flex; gap: 5px; align-items: stretch; }
     .place-name {
-      font-size: 12px; font-weight: 600; color: #374151;
+      display: none; font-size: 12px; font-weight: 600; color: #374151;
       overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     }
-    .place-name:empty { display: none; }
+    .place-name-input {
+      flex: 1; min-width: 0; padding: 6px 8px;
+      border: 1px solid #dde1e7; border-radius: 6px;
+      font-size: 12px; font-weight: 600; color: #374151; background: #fff;
+    }
+    .place-name-input::placeholder { font-weight: 400; color: #b0b4ba; }
+    .place-name-input:focus { outline: none; border-color: #3b82f6; }
+    .name-find-btn { font-size: 11px; padding: 3px 8px; }
+    .name-cands {
+      display: none; border: 1px solid #e0e7ff; border-radius: 8px;
+      background: #fafbff; overflow: hidden;
+    }
+    .name-cands .cand-head {
+      display: flex; justify-content: space-between; align-items: center;
+      font-size: 10px; color: #6b7280; padding: 4px 8px; border-bottom: 1px solid #e0e7ff;
+    }
+    .name-cands .cand-head button { border: none; background: none; cursor: pointer; color: #9ca3af; font-size: 12px; }
+    .name-cands .cand {
+      display: block; width: 100%; text-align: left; cursor: pointer;
+      border: none; border-bottom: 1px solid #eef0f6; background: transparent; padding: 6px 8px;
+    }
+    .name-cands .cand:last-child { border-bottom: none; }
+    .name-cands .cand:hover { background: #eef2ff; }
+    .name-cands .cand b { font-size: 12px; color: #1e1b4b; }
+    .name-cands .cand .ct { font-size: 9px; background: #ede9fe; color: #6d28d9; border-radius: 4px; padding: 1px 5px; margin-left: 4px; }
+    .name-cands .cand .best { background: #dcfce7; color: #15803d; }
+    .name-cands .cand small { display: block; font-size: 10px; color: #888; margin-top: 2px;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .name-cands .cand-msg { font-size: 11px; color: #888; padding: 7px 8px; }
 
     /* ── 카드 공통 ── */
     .card {
@@ -477,6 +509,10 @@
     }
     /* 휴대폰 세로(폭 768 이하) 또는 가로(높이 500 이하) — JS의 PHONE_MQ와 같아야 함 */
     @media (max-width: 768px), (max-height: 500px) {
+      /* 휴대폰: 장소명 입력칸·🔎 찾기는 숨기고, 엑셀·검색으로 정한 이름만 한 줄로 표시 */
+      .name-row, .name-cands { display: none !important; }
+      .place-name { display: block; }
+      .place-name:empty { display: none; }
 
       /* 지도는 화면 전체, 메뉴는 왼쪽에서 밀려 나오는 서랍 */
       #map-wrap { position: fixed; inset: 0; height: 100dvh; }
@@ -578,9 +614,9 @@
 
   <!-- 산 검색 -->
   <div class="search-section">
-    <div class="search-label">🔍 산 · 지역 검색</div>
+    <div class="search-label">🔍 산 · 장소 검색</div>
     <div class="search-row">
-      <input type="text" id="mountain-search" placeholder="산 이름 입력 (예: 북한산, 한라산)" onkeydown="if(event.key==='Enter') searchMountain()">
+      <input type="text" id="mountain-search" placeholder="산·장소 이름 (예: 북한산, 원터골)" onkeydown="if(event.key==='Enter') searchMountain()">
       <button class="search-go-btn" id="search-go-btn" onclick="searchMountain()">검색</button>
     </div>
     <div id="search-results"></div>
@@ -593,7 +629,7 @@
 
   <!-- 엑셀로 지점 불러오기 -->
   <div class="excel-row">
-    <button class="btn btn-excel" onclick="document.getElementById('excel-file-input').click()"
+    <button class="btn btn-excel" id="excel-load-btn" onclick="document.getElementById('excel-file-input').click()"
       title="출발지·경유지·도착지의 장소명과 좌표가 담긴 엑셀(.xlsx, .xls) 또는 CSV 파일">📂 엑셀로 지점 불러오기</button>
     <button class="btn btn-outline btn-template" onclick="downloadExcelTemplate()" title="예시가 들어 있는 엑셀 양식 받기">📄 양식</button>
     <input type="file" id="excel-file-input" accept=".xlsx,.xls,.csv" style="display:none" onchange="loadExcelFile(this)">
@@ -606,7 +642,13 @@
       <span class="marker-label"><span class="dot dot-start"></span> 출발지</span>
       <button class="set-btn" id="btn-set-start" onclick="startPickMode('start')">🖱 지도 선택</button>
     </div>
-    <div class="place-name" id="start-name"></div>
+    <div class="place-name" id="start-name-label"></div>
+    <div class="name-row">
+      <input type="text" class="place-name-input" id="start-name" maxlength="60" placeholder="장소명 (선택)"
+        oninput="onNameTyped('start', this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();findCoordsForName('start')}">
+      <button class="set-btn name-find-btn" onclick="findCoordsForName('start')" title="이 이름으로 위치 후보 찾기 (OpenStreetMap · 브이월드)">🔎 찾기</button>
+    </div>
+    <div class="name-cands" id="start-cands"></div>
     <div class="coord-row">
       <label>위도 (Lat)
         <input type="number" id="start-lat" placeholder="37.5796" step="0.000001" oninput="onCoordTyped('start')">
@@ -633,7 +675,13 @@
         <button class="set-btn" id="btn-set-end" onclick="startPickMode('end')">🖱 지도 선택</button>
       </div>
     </div>
-    <div class="place-name" id="goal-name"></div>
+    <div class="place-name" id="goal-name-label"></div>
+    <div class="name-row">
+      <input type="text" class="place-name-input" id="goal-name" maxlength="60" placeholder="장소명 (선택)"
+        oninput="onNameTyped('end', this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();findCoordsForName('end')}">
+      <button class="set-btn name-find-btn" onclick="findCoordsForName('end')" title="이 이름으로 위치 후보 찾기 (OpenStreetMap · 브이월드)">🔎 찾기</button>
+    </div>
+    <div class="name-cands" id="goal-cands"></div>
     <div class="coord-row">
       <label>위도 (Lat)
         <input type="number" id="goal-lat" placeholder="37.5512" step="0.000001" oninput="onCoordTyped('end')">
@@ -818,6 +866,9 @@ let wpCounter = 0;
 const ORS_BASE = 'https://api.heigit.org/openrouteservice/v2/directions';   // 2026-11-24 옛 주소(api.openrouteservice.org) 종료
 // 키 없이 쓰는 무료 경로 서버 (ORS 키가 없거나 ORS 요청이 실패하면 자동 사용)
 const BROUTER_BASE = 'https://brouter.de/brouter';
+// 브이월드(국토교통부) 인증키 — 위성사진·장소 검색에 사용, 인증키는 사이트 주소에 묶여 있음
+// 개발키 만료일: 2027-06-09 (만료 전 vworld.kr 마이포털 → 인증키관리에서 연장)
+const VWORLD_KEY = '76E54D48-628E-4B03-B9F2-A09DE6F38A11';
 // 러닝은 두 엔진 모두 전용 프로필이 없어 도보 경로를 사용 (시간만 러닝 속도로 계산)
 const ORS_PROFILES = { 'running': 'foot-walking' };
 const BROUTER_PROFILES = {
@@ -1012,7 +1063,7 @@ function initMap() {
     'waypoints-list','map-hint','btn-set-start','btn-set-end',
     'gpx-modal-overlay','gpx-modal-input','gpx-modal-title','gpx-modal-hint','kml-btn',   // 파일명 모달·KML 버튼
     'engine-note','gps-btn','gps-status','share-btn','leg-card','leg-table',
-    'excel-status','start-name','goal-name',
+    'excel-status','start-name','goal-name','excel-load-btn',
   ].forEach(id => { $el[id] = document.getElementById(id); });
 
   // API 키 복원
@@ -1022,9 +1073,7 @@ function initMap() {
 
   // ── 배경 지도 레이어 (좌상단 레이어 버튼으로 전환) ──
   const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services';
-  // 브이월드(국토교통부) 위성사진 — 한국만 제공, 인증키는 사이트 주소에 묶여 있음
-  // 개발키 만료일: 2027-06-09 (만료 전 vworld.kr 마이포털 → 인증키관리에서 연장)
-  const VWORLD_KEY = '76E54D48-628E-4B03-B9F2-A09DE6F38A11';
+  // 브이월드(국토교통부) 위성사진 — 한국만 제공
   const VWORLD = `https://api.vworld.kr/req/wmts/1.0.0/${VWORLD_KEY}`;
   const KOREA_BOUNDS = [[32.5, 123.5], [39.0, 132.0]];
   const VWORLD_ATTR = '© <a href="https://www.vworld.kr">브이월드</a> (국토교통부)';
@@ -1124,7 +1173,6 @@ function closeContextMenu() {
 // 좌표 적용
 // ──────────────────────────────────────────
 function applyPickedCoord(type, latlng) {
-  setPlaceName(type, '');
   if (type === 'start') {
     $el['start-lat'].value = latlng.lat.toFixed(6);
     $el['start-lng'].value = latlng.lng.toFixed(6);
@@ -1167,19 +1215,34 @@ const wpNames = {};   // 경유지 id → 장소명
 function getPlaceName(type) {
   return type.startsWith('wp-') ? (wpNames[+type.slice(3)] || '') : (placeNames[type] || '');
 }
-function setPlaceName(type, name) {
+const nameInput = type => type.startsWith('wp-')
+  ? document.getElementById(`wp-name-${+type.slice(3)}`)
+  : $el[type === 'start' ? 'start-name' : 'goal-name'];
+const candsBox = type => document.getElementById(
+  type.startsWith('wp-') ? `wp-cands-${+type.slice(3)}` : (type === 'start' ? 'start-cands' : 'goal-cands'));
+function storePlaceName(type, name) {
   name = String(name ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
-  let el;
   if (type.startsWith('wp-')) {
     const id = +type.slice(3);
     if (name) wpNames[id] = name; else delete wpNames[id];
-    el = document.getElementById(`wp-name-${id}`);
-  } else {
-    placeNames[type] = name;
-    el = $el[type === 'start' ? 'start-name' : 'goal-name'];
-  }
-  if (el) el.textContent = name ? '📍 ' + name : '';
+  } else placeNames[type] = name;
+  const label = document.getElementById(type.startsWith('wp-')
+    ? `wp-name-label-${+type.slice(3)}` : (type === 'start' ? 'start-name-label' : 'goal-name-label'));
+  if (label) label.textContent = name ? '📍 ' + name : '';
   refreshMarkerTooltip(type);
+  return name;
+}
+// 코드에서 이름을 정할 때 (엑셀·검색·초기화) — 입력칸에도 표시
+function setPlaceName(type, name) {
+  name = storePlaceName(type, name);
+  const el = nameInput(type);
+  if (el && el.value !== name) el.value = name;
+}
+// 사용자가 입력칸에 이름을 적을 때
+function onNameTyped(type, value) {
+  storePlaceName(type, value);
+  onCoordInput();
+  if (routeFromFind && $el['leg-card'].style.display !== 'none') renderLegTable();
 }
 function refreshMarkerTooltip(type) {
   let m, label;
@@ -1190,7 +1253,7 @@ function refreshMarkerTooltip(type) {
   const name = getPlaceName(type);
   m.setTooltipContent(`${label}${name ? ' · ' + htmlEsc(name) : ''} (끌어서 옮기기)`);
 }
-function onCoordTyped(type) { setPlaceName(type, ''); onCoordInput(); }
+function onCoordTyped(type) { onCoordInput(); }
 // 파일 기본 이름: 장소명이 있으면 「원터골-매봉-옛골」, 없으면 「등산경로_날짜」
 function defaultFileName() {
   const label = PROFILE_LABELS[selectedProfile] || '경로';
@@ -1202,7 +1265,6 @@ function defaultFileName() {
 // 핀을 끌어서 옮기면 좌표 입력칸을 고치고, 이미 찾은 경로가 있으면 자동으로 다시 계산
 let routeFromFind = false;   // 지금 지도에 있는 경로가 '경로 찾기' 결과인지 (GPX 불러오기 경로는 제외)
 function onPinDragged(type, latlng) {
-  setPlaceName(type, '');
   if (type === 'start' || type === 'end') {
     const pre = type === 'start' ? 'start' : 'goal';
     $el[`${pre}-lat`].value = latlng.lat.toFixed(6);
@@ -1319,7 +1381,13 @@ function addWaypoint(latlng = null) {
         <button class="del-btn" onclick="removeWaypoint(${id})">✕</button>
       </div>
     </div>
-    <div class="place-name" id="wp-name-${id}"></div>
+    <div class="place-name" id="wp-name-label-${id}"></div>
+    <div class="name-row">
+      <input type="text" class="place-name-input" id="wp-name-${id}" maxlength="60" placeholder="장소명 (선택)"
+        oninput="onNameTyped('wp-${id}', this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();findCoordsForName('wp-${id}')}">
+      <button class="set-btn name-find-btn" onclick="findCoordsForName('wp-${id}')" title="이 이름으로 위치 후보 찾기 (OpenStreetMap · 브이월드)">🔎 찾기</button>
+    </div>
+    <div class="name-cands" id="wp-cands-${id}"></div>
     <div class="coord-row">
       <label>위도 (Lat)
         <input type="number" id="wp-lat-${id}" step="0.000001" placeholder="위도 입력" oninput="onCoordTyped('wp-${id}')">
@@ -1457,6 +1525,7 @@ function onCoordInput() {
   const wpOk = wpIds.every(id => {
     const lat = document.getElementById(`wp-lat-${id}`).value;
     const lng = document.getElementById(`wp-lng-${id}`).value;
+    if (!lat && !lng && wpNames[id]) return false;   // 이름만 있고 위치를 아직 안 정한 경유지
     return !!lat === !!lng; // 둘 다 입력됐거나 둘 다 비어 있으면 유효
   });
   $el['find-btn'].disabled = !(hasEndpoints && wpOk);   // 키가 없어도 BRouter로 찾을 수 있음
@@ -1792,6 +1861,7 @@ function resetAll() {
   if (hoverRouteMarker) { map.removeLayer(hoverRouteMarker); hoverRouteMarker = null; }
   [...wpIds].forEach(id => removeWaypoint(id));
   setPlaceName('start', ''); setPlaceName('end', '');
+  closeCands('start'); closeCands('end');
   showExcelStatus('');
   routePoints = [];
   routeFromFind = false;
@@ -1908,9 +1978,104 @@ function parseAndDisplayGpx(xmlStr, fileName) {
 }
 
 // ──────────────────────────────────────────
-// 산 검색 (Nominatim)
+// 장소 검색 공용: OpenStreetMap(산·봉우리·길) + 브이월드(국내 지명·정류장·건물·주소)
 // ──────────────────────────────────────────
-// 진행 중인 산 검색 요청을 취소하기 위한 컨트롤러
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let _osmLast = 0;   // OpenStreetMap 검색은 1초에 1번까지 (이용 규칙)
+async function osmSearch(query, { limit = 10, area = null, signal = null } = {}) {
+  const wait = _osmLast + 1100 - Date.now();
+  if (wait > 0) await sleep(wait);
+  _osmLast = Date.now();
+  const p = new URLSearchParams({
+    q: query, format: 'json', countrycodes: 'kr',
+    limit, 'accept-language': 'ko', dedupe: 1, addressdetails: 1,
+  });
+  if (area) { p.set('viewbox', [area.minLng, area.maxLat, area.maxLng, area.minLat].join(',')); p.set('bounded', 1); }
+  const resp = await fetch('https://nominatim.openstreetmap.org/search?' + p, { signal });
+  if (!resp.ok) throw new Error(`서버 오류 (${resp.status})`);
+  return (await resp.json()).map(item => {
+    const addr = item.address || {};
+    const parts = item.display_name.split(', ');
+    return {
+      src: 'osm',
+      name: parts[0],
+      lat: parseFloat(item.lat), lng: parseFloat(item.lon),
+      region: [addr.province || addr.state, addr.city || addr.county || addr.town, addr.borough || addr.suburb]
+                .filter(Boolean).join(' · ') || parts.slice(1, 3).join(', '),
+      fullText: item.display_name,
+      typeLabel: { peak: '봉우리', mountain: '산', hill: '언덕', locality: '지역', bus_stop: '버스정류장' }[item.type]
+                 || item.type || item.class || '장소',
+      natural: item.class === 'natural' || item.type === 'peak',
+      rank: item.type === 'peak' ? 3 : item.class === 'natural' ? 2 : item.class === 'place' ? 1 : 0,
+    };
+  }).filter(it => isFinite(it.lat) && isFinite(it.lng));
+}
+
+// 브이월드 검색 API는 브라우저의 일반 요청(CORS)을 허용하지 않아 JSONP(script 태그)로 부름
+let _vwSeq = 0;
+function vworldSearch(query, { size = 30, area = null, signal = null } = {}) {
+  return new Promise((resolve, reject) => {
+    const cb = `__vwcb_${Date.now().toString(36)}_${_vwSeq++}`;
+    const p = new URLSearchParams({
+      service: 'search', request: 'search', version: '2.0', crs: 'EPSG:4326',
+      size, page: 1, query, type: 'place', format: 'json', errorformat: 'json',
+      key: VWORLD_KEY, callback: cb,
+    });
+    if (area) p.set('bbox', [area.minLng, area.minLat, area.maxLng, area.maxLat].join(','));
+    const s = document.createElement('script');
+    let timer = null;
+    const onAbort = () => finish(new DOMException('취소', 'AbortError'), null, false);
+    function finish(err, items, called) {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      if (called) delete window[cb];
+      else window[cb] = () => { delete window[cb]; };   // 늦게 도착한 응답이 오류를 내지 않게
+      s.remove();
+      if (err) reject(err); else resolve(items);
+    }
+    window[cb] = data => {
+      const r = data?.response;
+      if (r?.status === 'NOT_FOUND') return finish(null, [], true);
+      if (r?.status !== 'OK') return finish(new Error(r?.error?.text || '브이월드 검색 오류'), null, true);
+      finish(null, (r.result?.items || []).map(it => {
+        const cat = String(it.category || '');
+        return {
+          src: 'vworld',
+          name: it.title,
+          lat: parseFloat(it.point?.y), lng: parseFloat(it.point?.x),
+          region: it.address?.road || it.address?.parcel || '',
+          fullText: `${it.title} ${it.address?.road || ''} ${it.address?.parcel || ''}`,
+          typeLabel: cat.split('>').pop().trim() || '장소',
+          natural: cat.startsWith('자연지명'),
+          rank: 0,
+        };
+      }).filter(it => isFinite(it.lat) && isFinite(it.lng)), true);
+    };
+    if (signal?.aborted) { onAbort(); return; }
+    signal?.addEventListener('abort', onAbort);
+    timer = setTimeout(() => finish(new Error('브이월드 응답 시간 초과'), null, false), 8000);
+    s.onerror = () => finish(new Error('브이월드에 연결하지 못했습니다'), null, false);
+    s.src = 'https://api.vworld.kr/req/search?' + p;
+    document.head.appendChild(s);
+  });
+}
+
+// 같은 이름이 가까이(기본 200 m) 여러 번 나오면 하나만 남김 (정류장 양방향 등)
+function dedupePlaces(items, meters = 200, against = []) {
+  const out = [];
+  const keyOf = n => normText(String(n).replace(/\(.*?\)/g, ''));   // 「청계산.원터골(버스정류장)」 = 「청계산.원터골」
+  for (const it of items) {
+    const key = keyOf(it.name);
+    if ([...against, ...out].some(o => keyOf(o.name) === key && haversine(o, it) < meters)) continue;
+    out.push(it);
+  }
+  return out;
+}
+
+// ──────────────────────────────────────────
+// 산·장소 검색창
+// ──────────────────────────────────────────
+// 진행 중인 검색 요청을 취소하기 위한 컨트롤러
 let _searchAbortCtrl = null;
 
 async function searchMountain() {
@@ -1919,12 +2084,11 @@ async function searchMountain() {
 
   // 이전 요청이 아직 진행 중이면 취소 (새 검색으로 인한 abort — 오류 표시 안 함)
   if (_searchAbortCtrl) _searchAbortCtrl.abort();
-  _searchAbortCtrl = new AbortController();
-  const signal = _searchAbortCtrl.signal;
+  const ctrl = _searchAbortCtrl = new AbortController();
 
-  // 8초 타임아웃 — 별도 AbortController로 타임아웃 구분
+  // 10초 타임아웃
   let _timedOut = false;
-  const timeoutId = setTimeout(() => { _timedOut = true; _searchAbortCtrl.abort(); }, 8000);
+  const timeoutId = setTimeout(() => { _timedOut = true; ctrl.abort(); }, 10000);
 
   const container = $el['search-results'];
   const goBtn     = $el['search-go-btn'];
@@ -1932,15 +2096,23 @@ async function searchMountain() {
   goBtn.disabled = true;
 
   try {
-    const params = new URLSearchParams({
-      q, format: 'json', countrycodes: 'kr',
-      limit: 10, 'accept-language': 'ko', dedupe: 1, addressdetails: 1,
-    });
-    const resp = await fetch('https://nominatim.openstreetmap.org/search?' + params, {
-      signal,
-    });
-    if (!resp.ok) throw new Error(`서버 오류 (${resp.status})`);
-    renderSearchResults(await resp.json());
+    const [osm, vw] = await Promise.allSettled([
+      osmSearch(q, { limit: 10, signal: ctrl.signal }),
+      vworldSearch(q, { size: 30, signal: ctrl.signal }),
+    ]);
+    if (ctrl.signal.aborted) throw new DOMException('취소', 'AbortError');
+    if (osm.status === 'rejected' && vw.status === 'rejected') throw osm.reason;
+
+    const osmItems = osm.status === 'fulfilled' ? dedupePlaces([...osm.value].sort((a, b) => b.rank - a.rank)) : [];
+    // 브이월드는 전국 결과가 많아서 지금 보고 있는 지도 가운데에서 가까운 순으로 10개
+    const center = map.getCenter();
+    const vwItems = vw.status === 'fulfilled'
+      ? dedupePlaces([...vw.value].sort((a, b) => haversine(center, a) - haversine(center, b)), 200, osmItems).slice(0, 10)
+      : [];
+    renderSearchResults([
+      { title: '🌍 OpenStreetMap — 산·봉우리·길', items: osmItems, failed: osm.status === 'rejected' },
+      { title: '🇰🇷 브이월드 — 국내 지명·정류장·건물 (지도 가운데에서 가까운 순)', items: vwItems, failed: vw.status === 'rejected' },
+    ]);
   } catch (e) {
     if (e.name === 'AbortError' && !_timedOut) return; // 새 검색으로 인한 취소 — 무시
     const errDiv = document.createElement('div');
@@ -1952,15 +2124,15 @@ async function searchMountain() {
     container.appendChild(errDiv);
   } finally {
     clearTimeout(timeoutId); // 성공·실패 모두 타임아웃 해제
-    goBtn.disabled = false;
+    if (_searchAbortCtrl === ctrl) goBtn.disabled = false;
   }
 }
 
-function renderSearchResults(results) {
+function renderSearchResults(groups) {
   const container = $el['search-results'];
   container.innerHTML = '';
 
-  if (!results.length) {
+  if (groups.every(g => !g.items.length)) {
     const el = document.createElement('div');
     el.className = 'no-results';
     el.textContent = '검색 결과가 없습니다.';
@@ -1972,61 +2144,55 @@ function renderSearchResults(results) {
   const q  = $el['mountain-search'].value.trim();
   const re = new RegExp(`(${q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')})`, 'gi');
 
-  const sorted = [...results].sort((a, b) => {
-    const s = r => r.type==='peak'?3:r.class==='natural'?2:r.class==='place'?1:0;
-    return s(b) - s(a);
-  });
+  for (const g of groups) {
+    if (!g.items.length && !g.failed) continue;
+    const head = document.createElement('div');
+    head.className = 'search-group-title';
+    head.textContent = g.title + (g.failed ? ' — 연결 실패' : '');
+    container.appendChild(head);
 
-  sorted.forEach(item => {
-    const addr   = item.address || {};
-    const name   = item.display_name.split(', ')[0];
-    const region = [addr.province||addr.state, addr.city||addr.county||addr.town]
-                    .filter(Boolean).join(' · ')
-                   || item.display_name.split(', ').slice(1,3).join(', ');
-    const lat    = parseFloat(item.lat);
-    const lng    = parseFloat(item.lon);
-    const typeLabel = { peak:'봉우리',mountain:'산',hill:'언덕',locality:'지역' }[item.type] || item.type || item.class || '장소';
-    const icon   = (item.class==='natural'||item.type==='peak') ? '🏔️' : '📍';
+    g.items.forEach(item => {
+      const { name, lat, lng } = item;
+      const icon = item.natural ? '🏔️' : '📍';
+      // 모듈 레벨 htmlEsc 사용 — 이스케이프된 이름에서 검색어 하이라이트
+      const hl = htmlEsc(name).replace(re, '<mark style="background:#fef08a;border-radius:2px">$1</mark>');
 
-    // 모듈 레벨 htmlEsc 사용 — 이스케이프된 이름에서 검색어 하이라이트
-    const hl = htmlEsc(name).replace(re, '<mark style="background:#fef08a;border-radius:2px">$1</mark>');
+      const el = document.createElement('div');
+      el.className = 'search-result-item';
 
-    const el = document.createElement('div');
-    el.className = 'search-result-item';
+      // 상단 클릭 영역 (지도 뷰 이동)
+      const mainDiv = document.createElement('div');
+      mainDiv.className = 'result-main';
+      mainDiv.innerHTML = `
+        <span class="result-icon">${icon}</span>
+        <div class="result-text">
+          <div class="result-name">${hl}</div>
+          <div class="result-region">${htmlEsc(item.region)}</div>
+        </div>
+        <span class="result-type">${htmlEsc(item.typeLabel)}</span>`;
+      mainDiv.addEventListener('click', () => viewSearchResult(lat, lng, name));
+      el.appendChild(mainDiv);
 
-    // 상단 클릭 영역 (지도 뷰 이동)
-    const mainDiv = document.createElement('div');
-    mainDiv.className = 'result-main';
-    mainDiv.innerHTML = `
-      <span class="result-icon">${icon}</span>
-      <div class="result-text">
-        <div class="result-name">${hl}</div>
-        <div class="result-region">${htmlEsc(region)}</div>
-      </div>
-      <span class="result-type">${htmlEsc(typeLabel)}</span>`;
-    mainDiv.addEventListener('click', () => viewSearchResult(lat, lng, name));
-    el.appendChild(mainDiv);
-
-    // 하단 버튼 영역 — inline onclick 대신 addEventListener 사용 (특수문자 안전)
-    const btnsDiv = document.createElement('div');
-    btnsDiv.className = 'result-btns';
-    [
-      { label: '🟢 출발지', type: 'start'    },
-      { label: '🟡 경유지', type: 'waypoint' },
-      { label: '🔴 도착지', type: 'end'      },
-    ].forEach(({ label, type }) => {
-      const btn = document.createElement('button');
-      btn.textContent = label;
-      btn.addEventListener('click', e => {
-        e.stopPropagation(); // result-main click 방지
-        setFromSearch(type, lat, lng, name);
+      // 하단 버튼 영역 — inline onclick 대신 addEventListener 사용 (특수문자 안전)
+      const btnsDiv = document.createElement('div');
+      btnsDiv.className = 'result-btns';
+      [
+        { label: '🟢 출발지', type: 'start'    },
+        { label: '🟡 경유지', type: 'waypoint' },
+        { label: '🔴 도착지', type: 'end'      },
+      ].forEach(({ label, type }) => {
+        const btn = document.createElement('button');
+        btn.textContent = label;
+        btn.addEventListener('click', e => {
+          e.stopPropagation(); // result-main click 방지
+          setFromSearch(type, lat, lng, name);
+        });
+        btnsDiv.appendChild(btn);
       });
-      btnsDiv.appendChild(btn);
+      el.appendChild(btnsDiv);
+      container.appendChild(el);
     });
-    el.appendChild(btnsDiv);
-
-    container.appendChild(el);
-  });
+  }
 }
 
 function viewSearchResult(lat, lng, name) {
@@ -2482,6 +2648,7 @@ class SheetError extends Error {}
 const EXCEL_HEADERS = {
   both: ['좌표', '위경도', '위도경도', '위도,경도', 'coordinates', 'coordinate', 'coords', 'coord', 'latlng', 'latlon', 'latlong'],
   type: ['구분', '종류', '유형', '타입', '지점구분', '역할', 'type', 'kind', 'role'],
+  region: ['지역', '지역명', '시군구', '행정구역', '소재지', 'region', 'area'],
   name: ['장소명', '장소', '이름', '지점명', '지명', '명칭', '지점', 'name', 'place', 'title'],
   lat:  ['위도', 'latitude', 'lat', 'y'],
   lng:  ['경도', 'longitude', 'lng', 'lon', 'long', 'x'],
@@ -2491,7 +2658,7 @@ function headerField(cell) {
   const h = normText(cell);
   if (!h) return null;
   if (EXCEL_HEADERS.both.includes(h)) return 'both';
-  for (const f of ['type', 'name', 'lat', 'lng']) {
+  for (const f of ['type', 'region', 'name', 'lat', 'lng']) {
     if (EXCEL_HEADERS[f].some(k => h === k || (k.length >= 2 && h.startsWith(k)))) return f;
   }
   return null;
@@ -2500,7 +2667,7 @@ function findHeaderRow(rows) {
   for (let r = 0; r < Math.min(rows.length, 20); r++) {
     const cols = {};
     rows[r].forEach((cell, c) => { const f = headerField(cell); if (f && cols[f] === undefined) cols[f] = c; });
-    if ((cols.lat !== undefined && cols.lng !== undefined) || cols.both !== undefined) return { row: r, cols };
+    if ((cols.lat !== undefined && cols.lng !== undefined) || cols.both !== undefined || cols.name !== undefined) return { row: r, cols };
   }
   return null;
 }
@@ -2550,7 +2717,7 @@ function parseStopsFromWorkbook(XLSX, wb) {
     const h = findHeaderRow(r);
     if (h) { ws = cand; rows = r; head = h; break; }
   }
-  if (!head) throw new SheetError('위도·경도 열을 찾지 못했습니다. 첫 줄에 「구분 · 장소명 · 위도 · 경도」 제목을 적어 주세요. (📄 양식 참고)');
+  if (!head) throw new SheetError('장소명·위도·경도 열을 찾지 못했습니다. 첫 줄에 「구분 · 장소명 · 위도 · 경도」 제목을 적어 주세요. (📄 양식 참고)');
 
   const r0 = ws['!ref'] ? XLSX.utils.decode_range(ws['!ref']).s.r : 0;   // 시트가 1행이 아닌 곳에서 시작할 때
   const rowNo = i => r0 + i + 1;
@@ -2563,22 +2730,28 @@ function parseStopsFromWorkbook(XLSX, wb) {
     const row = rows[i];
     const get = c => (c === undefined ? '' : row[c]);
     const name = String(get(cols.name) ?? '').trim();
-    let lat, lng;
-    if (cols.lat !== undefined && cols.lng !== undefined) {
-      if (String(get(cols.lat)).trim() === '' && String(get(cols.lng)).trim() === '') {
-        if (!name && String(get(cols.type)).trim() === '') continue;     // 빈 줄
-        errors.push(`${rowNo(i)}번째 줄${name ? `(${name})` : ''}: 위도·경도가 비어 있습니다`);
-        continue;
-      }
-      lat = parseCoordValue(get(cols.lat)); lng = parseCoordValue(get(cols.lng));
-    } else {
-      if (String(get(cols.both)).trim() === '') {
-        if (!name && String(get(cols.type)).trim() === '') continue;
-        errors.push(`${rowNo(i)}번째 줄${name ? `(${name})` : ''}: 좌표가 비어 있습니다`);
-        continue;
-      }
-      [lat, lng] = parseCoordPair(get(cols.both));
+    const region = String(get(cols.region) ?? '').trim();
+    const role = stopRole(get(cols.type));
+    if (role === 'unknown') {
+      errors.push(`${rowNo(i)}번째 줄: 구분 「${String(get(cols.type)).trim()}」을(를) 알 수 없습니다 (출발지·경유지·도착지 중 하나)`);
+      continue;
     }
+    const hasLatLng = cols.lat !== undefined && cols.lng !== undefined;
+    const coordEmpty = hasLatLng
+      ? String(get(cols.lat)).trim() === '' && String(get(cols.lng)).trim() === ''
+      : String(get(cols.both)).trim() === '';
+    if (coordEmpty) {
+      if (!name) {
+        if (String(get(cols.type)).trim() === '' && !region) continue;     // 빈 줄
+        errors.push(`${rowNo(i)}번째 줄: 장소명과 좌표가 모두 비어 있습니다`);
+        continue;
+      }
+      items.push({ role, name, region, lat: null, lng: null, lookup: true, row: rowNo(i) });   // 장소명으로 찾을 지점
+      continue;
+    }
+    let lat, lng;
+    if (hasLatLng) { lat = parseCoordValue(get(cols.lat)); lng = parseCoordValue(get(cols.lng)); }
+    else [lat, lng] = parseCoordPair(get(cols.both));
     if (!isFinite(lat) || !isFinite(lng)) {
       errors.push(`${rowNo(i)}번째 줄${name ? `(${name})` : ''}: 좌표를 숫자로 읽을 수 없습니다`);
       continue;
@@ -2591,12 +2764,7 @@ function parseStopsFromWorkbook(XLSX, wb) {
       errors.push(`${rowNo(i)}번째 줄${name ? `(${name})` : ''}: 좌표 범위를 벗어났습니다`);
       continue;
     }
-    const role = stopRole(get(cols.type));
-    if (role === 'unknown') {
-      errors.push(`${rowNo(i)}번째 줄: 구분 「${String(get(cols.type)).trim()}」을(를) 알 수 없습니다 (출발지·경유지·도착지 중 하나)`);
-      continue;
-    }
-    items.push({ role, name, lat, lng, row: rowNo(i) });
+    items.push({ role, name, region, lat, lng, row: rowNo(i) });
   }
   if (errors.length) {
     const more = errors.length > 3 ? ` 외 ${errors.length - 3}건` : '';
@@ -2615,6 +2783,234 @@ function parseStopsFromWorkbook(XLSX, wb) {
   const stops = [start, ...wps, end];
   if (stops.length > EXCEL_MAX_STOPS) throw new SheetError(`지점이 ${stops.length}개입니다. 경로 계산은 ${EXCEL_MAX_STOPS}개까지 됩니다.`);
   return { stops, swapped };
+}
+
+// ──────────────────────────────────────────
+// 엑셀: 좌표가 빈 줄은 장소명으로 찾아서 채움 (OpenStreetMap + 브이월드)
+// ──────────────────────────────────────────
+// 이름이 산·봉우리처럼 보이면 자연 지명(봉우리·산)을 우선
+const PEAK_LIKE = /(산|봉|봉우리|고개|재|령|암|바위|폭포)$/;
+const placeKey = n => normText(String(n).replace(/\(.*?\)/g, ''));
+const ALT_SUFFIX = /\s*(입구|앞|버스정류장|정류장|정류소)$/;
+
+function regionMatch(region, cand) {
+  const text = normText(`${cand.fullText || ''} ${cand.region || ''}`);
+  return String(region).split(/[\s,·]+/).filter(Boolean).every(tok => {
+    const t = normText(tok);
+    const core = t.replace(/(특별자치시|특별자치도|특별시|광역시|시|군|구|도|읍|면|동|리)$/, '');
+    return text.includes(t) || (core.length >= 2 && text.includes(core));
+  });
+}
+
+// 좌표 목록을 둘러싼 검색 범위 (가장자리에서 약 pad km 더)
+function areaAround(pts, padKm = 15) {
+  const lats = pts.map(p => p.lat), lngs = pts.map(p => p.lng);
+  const dLat = padKm / 111, dLng = padKm / (111 * Math.cos(lats[0] * Math.PI / 180));
+  return { minLat: Math.min(...lats) - dLat, maxLat: Math.max(...lats) + dLat,
+           minLng: Math.min(...lngs) - dLng, maxLng: Math.max(...lngs) + dLng };
+}
+const centroidOf = pts => pts.length
+  ? { lat: pts.reduce((a, p) => a + p.lat, 0) / pts.length, lng: pts.reduce((a, p) => a + p.lng, 0) / pts.length }
+  : null;
+
+async function lookupPlace(name, area) {
+  const res = await Promise.allSettled([osmSearch(name, { limit: 10, area }), vworldSearch(name, { size: 30, area })]);
+  if (res.every(r => r.status === 'rejected')) throw res[0].reason;
+  const osm = res[0].status === 'fulfilled' ? res[0].value : [];
+  const vw  = res[1].status === 'fulfilled' ? res[1].value : [];
+  return [...osm, ...dedupePlaces(vw, 200, osm)];
+}
+
+// 후보 중 하나 고르기: 기준점(다른 지점들의 가운데)에서 가까운 곳, 봉우리 이름이면 자연 지명, 이름이 같은 곳 우선
+function pickCandidate(stop, cands, centroid) {
+  let pool = cands;
+  if (stop.region) {
+    const f = pool.filter(c => regionMatch(stop.region, c));
+    if (f.length) pool = f;
+  }
+  if (!pool.length) return null;
+  const want = placeKey(stop.name.replace(ALT_SUFFIX, ''));
+  const exact = c => { const n = placeKey(c.name); return n === want || n.endsWith(want); };
+  const peakLike = PEAK_LIKE.test(stop.name.replace(ALT_SUFFIX, ''));
+  const score = c => (centroid ? haversine(centroid, c) / 1000 : 0)
+    - (peakLike && c.natural ? 3 : 0) - (exact(c) ? 5 : 0) - (c.src === 'osm' ? 0.2 : 0);
+  const best = pool.reduce((a, b) => (score(b) < score(a) ? b : a));
+  // 이름이 똑같은 다른 곳 (1.5 km 넘게 떨어진 것끼리 묶어서 셈)
+  const rivals = [];
+  for (const c of pool) {
+    if (placeKey(c.name) !== want || haversine(c, best) <= 1500) continue;
+    if (!rivals.some(r => haversine(r, c) < 1500)) rivals.push(c);
+  }
+  return { cand: best, rivals: rivals.length,
+           distKm: centroid ? haversine(centroid, best) / 1000 : null };
+}
+
+// 후보를 좋은 순서로 (pickCandidate와 같은 기준) — 🔎 찾기 목록용
+function rankCandidates(stop, cands, centroid) {
+  const want = placeKey(stop.name.replace(ALT_SUFFIX, ''));
+  const exact = c => { const n = placeKey(c.name); return n === want || n.endsWith(want); };
+  const peakLike = PEAK_LIKE.test(stop.name.replace(ALT_SUFFIX, ''));
+  const score = c => (centroid ? haversine(centroid, c) / 1000 : 0)
+    - (peakLike && c.natural ? 3 : 0) - (exact(c) ? 5 : 0) - (c.src === 'osm' ? 0.2 : 0);
+  return dedupePlaces(cands)
+    .map(c => ({ ...c, _s: score(c), distKm: centroid ? haversine(centroid, c) / 1000 : null }))
+    .sort((a, b) => a._s - b._s);
+}
+
+function closeCands(type) {
+  const box = candsBox(type);
+  if (box) { box.innerHTML = ''; box.style.display = 'none'; }
+}
+function showCandsMessage(type, msg) {
+  const box = candsBox(type);
+  if (!box) return;
+  box.innerHTML = '';
+  const m = document.createElement('div');
+  m.className = 'cand-msg';
+  m.textContent = msg;
+  box.appendChild(m);
+  box.style.display = 'block';
+}
+
+// 장소명 칸의 🔎 찾기: 다른 지점 주변(없으면 지금 보이는 지도 범위)에서 후보를 찾아 목록으로 보여 줌 → 눌러서 선택
+async function findCoordsForName(type) {
+  const el = nameInput(type);
+  if (!el) return;
+  const name = el.value.trim();
+  if (!name) { el.focus(); showCandsMessage(type, '장소명을 먼저 적어 주세요.'); return; }
+
+  const own = type === 'start' ? 'start' : type === 'end' ? 'end' : +type.slice(3);
+  const others = [];
+  const push = (la, ln) => { if (la !== '' && ln !== '' && isFinite(+la) && isFinite(+ln)) others.push({ lat: +la, lng: +ln }); };
+  if (own !== 'start') push($el['start-lat'].value, $el['start-lng'].value);
+  wpIds.forEach(id => { if (id !== own) push(document.getElementById(`wp-lat-${id}`).value, document.getElementById(`wp-lng-${id}`).value); });
+  if (own !== 'end') push($el['goal-lat'].value, $el['goal-lng'].value);
+  const b = map.getBounds();
+  const area = others.length ? areaAround(others)
+    : { minLat: b.getSouth(), maxLat: b.getNorth(), minLng: b.getWest(), maxLng: b.getEast() };
+  const centroid = others.length ? centroidOf(others) : map.getCenter();
+  const basis = others.length ? '다른 지점에서' : '지도 가운데에서';
+
+  const box = candsBox(type);
+  box.innerHTML = '<div class="search-loading">찾는 중</div>';
+  box.style.display = 'block';
+  let cands = [], wide = false;
+  try {
+    const alt = name.replace(ALT_SUFFIX, '');
+    cands = await lookupPlace(name, area);
+    if (alt && alt !== name) cands = [...cands, ...await lookupPlace(alt, area)];
+    if (!cands.length) { cands = await lookupPlace(name, null); wide = true; }   // 주변에 없으면 전국에서
+  } catch {
+    if (nameInput(type)) showCandsMessage(type, '⚠️ 검색하지 못했습니다. 인터넷 연결을 확인해 주세요.');
+    return;
+  }
+  if (!nameInput(type) || nameInput(type).value.trim() !== name) return;   // 그사이 칸이 지워졌거나 이름이 바뀜
+  const ranked = rankCandidates({ name }, cands, centroid).slice(0, 6);
+  if (!ranked.length) { showCandsMessage(type, `「${name}」을(를) 찾지 못했습니다. 「🖱 지도 선택」으로 찍어 주세요.`); return; }
+
+  box.innerHTML = '';
+  const head = document.createElement('div');
+  head.className = 'cand-head';
+  head.innerHTML = `<span>${wide ? '주변에 없어 전국에서 찾은' : '찾은'} 후보 — 눌러서 선택</span>`;
+  const x = document.createElement('button');
+  x.textContent = '✕'; x.title = '닫기';
+  x.addEventListener('click', () => closeCands(type));
+  head.appendChild(x);
+  box.appendChild(head);
+  ranked.forEach((c, i) => {
+    const btn = document.createElement('button');
+    btn.className = 'cand';
+    const dist = c.distKm == null ? '' : ` · ${basis} ${c.distKm < 1 ? Math.round(c.distKm * 1000) + ' m' : c.distKm.toFixed(1) + ' km'}`;
+    btn.innerHTML = `<b>${htmlEsc(c.name)}</b><span class="ct">${htmlEsc(c.typeLabel)}</span>`
+      + (i === 0 ? '<span class="ct best">추천</span>' : '')
+      + `<small>${htmlEsc(c.region || '')}${dist} · ${c.src === 'osm' ? 'OpenStreetMap' : '브이월드'}</small>`;
+    btn.addEventListener('click', () => {
+      closeCands(type);
+      applyPickedCoord(type, L.latLng(c.lat, c.lng));
+      map.setView([c.lat, c.lng], Math.max(map.getZoom(), 15), { animate: true });
+      if (routeFromFind && !$el['find-btn'].disabled && !findBusy) findRoute();
+    });
+    box.appendChild(btn);
+  });
+}
+
+// 서로 1.5 km 넘게 떨어진 「같은 이름」 후보 무리가 몇 곳인지 (작을수록 확실)
+function clusterCount(stop, cands) {
+  const want = placeKey(stop.name.replace(ALT_SUFFIX, ''));
+  const pool = cands.filter(c => { const n = placeKey(c.name); return n === want || n.endsWith(want); })
+                    .filter(c => !stop.region || regionMatch(stop.region, c));
+  const reps = [];
+  for (const c of pool) if (!reps.some(r => haversine(r, c) < 1500)) reps.push(c);
+  return reps.length || Infinity;
+}
+
+async function fillCoordsByName(stops, onProgress) {
+  const todo = stops.filter(s => s.lookup);
+  const known = () => stops.filter(s => s.lat != null && isFinite(s.lat));
+  const setFound = (s, pick) => { s.lat = pick.cand.lat; s.lng = pick.cand.lng; s.pick = pick; };
+
+  // 1) 좌표가 하나도 없으면: 전국에서 찾아 보고, 후보가 가장 확실한 지점 하나를 기준점으로 삼음
+  if (!known().length) {
+    let i = 0;
+    for (const s of todo) {
+      onProgress(`🔎 장소명으로 좌표 찾는 중… 기준점 정하기 (${++i}/${todo.length}) ${s.name}`);
+      const alt = s.name.replace(ALT_SUFFIX, '');
+      try {
+        s.national = await lookupPlace(s.name, null);
+        if (alt && alt !== s.name) s.national = [...s.national, ...await lookupPlace(alt, null)];
+      } catch { s.national = []; }
+    }
+    const ranked = todo.map(s => ({ s, n: clusterCount(s, s.national) })).sort((a, b) => a.n - b.n);
+    const anchor = ranked[0];
+    if (anchor && anchor.n < Infinity) {
+      const pick = pickCandidate(anchor.s, anchor.s.national, null);
+      if (pick) setFound(anchor.s, pick);
+    }
+  }
+
+  // 2) 나머지는 이미 정해진 지점들 주변(약 15 km)에서 찾음 → 없으면 전국 → 「입구·앞」을 뗀 이름
+  let i = 0;
+  for (const s of todo) {
+    i++;
+    if (s.pick) continue;
+    onProgress(`🔎 장소명으로 좌표 찾는 중… (${i}/${todo.length}) ${s.name}`);
+    const base = known();
+    const area = base.length ? areaAround(base) : null;
+    const alt = s.name.replace(ALT_SUFFIX, '');
+    let cands = [];
+    try {
+      cands = await lookupPlace(s.name, area);
+      if (alt && alt !== s.name) cands = [...cands, ...await lookupPlace(alt, area)];
+      if (!cands.length && area) cands = s.national || await lookupPlace(s.name, null);
+    } catch { s.failed = true; }
+    const pick = pickCandidate(s, cands, centroidOf(base));
+    if (pick) setFound(s, pick);
+  }
+
+  return {
+    found:   todo.filter(s => s.pick),
+    missing: todo.filter(s => !s.pick),
+  };
+}
+
+function lookupReport(rep) {
+  const lines = [];
+  if (rep.found.length) {
+    lines.push(`🔎 장소명으로 좌표를 찾은 지점 ${rep.found.length}개 — 지도에서 핀 위치를 꼭 확인하세요:`);
+    for (const s of rep.found) {
+      const c = s.pick.cand;
+      const warn = [
+        s.pick.rivals ? `⚠️ 같은 이름 후보 ${s.pick.rivals + 1}곳 중 하나` : '',
+        s.pick.distKm != null && s.pick.distKm > 10 ? `⚠️ 다른 지점과 ${Math.round(s.pick.distKm)} km 떨어짐` : '',
+      ].filter(Boolean).join(' ');
+      lines.push(` · ${s.name} → ${c.name} (${c.src === 'osm' ? 'OpenStreetMap' : '브이월드'} · ${c.typeLabel})${warn ? ' ' + warn : ''}`);
+    }
+  }
+  if (rep.missing.length) {
+    lines.push(`❓ 찾지 못한 지점: ${rep.missing.map(s => s.name).join(', ')}`);
+    lines.push(`   → 해당 칸의 ${isPhone() ? '' : '「🔎 찾기」로 후보를 고르거나 '}「🖱 지도 선택」으로 찍어 주세요. 모두 정해지면 「경로 찾기」가 켜집니다.`);
+  }
+  return lines.join('\n');
 }
 
 // 엑셀이 「CSV UTF-8」이 아닌 보통 CSV(한글 윈도우 = EUC-KR)로 저장한 경우도 읽음
@@ -2637,11 +3033,19 @@ async function loadExcelFile(input) {
       ? XLSX.read(decodeCsv(buf), { type: 'string', raw: true })
       : XLSX.read(buf);
     const { stops, swapped } = parseStopsFromWorkbook(XLSX, wb);
+    let report = '';
+    if (stops.some(s => s.lookup)) {
+      $el['excel-load-btn'].disabled = true;
+      try { report = lookupReport(await fillCoordsByName(stops, msg => showExcelStatus(msg))); }
+      finally { $el['excel-load-btn'].disabled = false; }
+    }
     applyExcelStops(stops);
     const nWp = stops.length - 2;
+    const allSet = stops.every(s => s.lat != null);
     showExcelStatus(`✅ 「${file.name}」에서 지점 ${stops.length}개를 불러왔습니다 (출발 1 · 경유 ${nWp} · 도착 1).`
       + (swapped ? ` 위도·경도가 바뀐 ${swapped}줄은 바로잡았습니다.` : '')
-      + ' 경로 유형을 고르고 「경로 찾기」를 누르세요.');
+      + (report ? '\n' + report : '')
+      + (allSet ? '\n경로 유형을 고르고 「경로 찾기」를 누르세요.' : ''));
   } catch (e) {
     showExcelStatus('⚠️ ' + (e instanceof SheetError ? e.message
       : '파일을 읽지 못했습니다. 엑셀(.xlsx, .xls) 또는 CSV 파일인지 확인해 주세요.'), true);
@@ -2650,16 +3054,20 @@ async function loadExcelFile(input) {
 
 function applyExcelStops(stops) {
   resetAll();
+  const has = p => p.lat != null && isFinite(p.lat);
   const start = stops[0], end = stops.at(-1);
-  applyPickedCoord('start', L.latLng(start.lat, start.lng));
+  if (has(start)) applyPickedCoord('start', L.latLng(start.lat, start.lng));
   setPlaceName('start', start.name);
   stops.slice(1, -1).forEach(w => {
-    addWaypoint(L.latLng(w.lat, w.lng));
+    addWaypoint(has(w) ? L.latLng(w.lat, w.lng) : null);
     setPlaceName(`wp-${wpIds.at(-1)}`, w.name);
   });
-  applyPickedCoord('end', L.latLng(end.lat, end.lng));
+  if (has(end)) applyPickedCoord('end', L.latLng(end.lat, end.lng));
   setPlaceName('end', end.name);
-  map.fitBounds(L.latLngBounds(stops.map(p => [p.lat, p.lng])), { ...routeFitOptions(), maxZoom: 16 });
+  onCoordInput();
+  showResetBtn();
+  const pts = stops.filter(has);
+  if (pts.length) map.fitBounds(L.latLngBounds(pts.map(p => [p.lat, p.lng])), { ...routeFitOptions(), maxZoom: 16 });
 }
 
 async function downloadExcelTemplate() {
@@ -2667,13 +3075,13 @@ async function downloadExcelTemplate() {
   try { XLSX = await loadSheetJs(); }
   catch { showExcelStatus('⚠️ 양식을 만드는 프로그램을 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.', true); return; }
   const ws = XLSX.utils.aoa_to_sheet([
-    ['구분', '장소명', '위도', '경도'],
-    ['출발지', '원터골 입구', 37.44470, 127.05768],
-    ['경유지', '매봉', 37.42802, 127.04364],
-    ['경유지', '이수봉', 37.41365, 127.04668],
-    ['도착지', '옛골', 37.43073, 127.07073],
+    ['구분', '장소명', '위도', '경도', '지역(선택)'],
+    ['출발지', '원터골 입구', 37.44470, 127.05768, ''],
+    ['경유지', '매봉', 37.42802, 127.04364, ''],
+    ['경유지', '이수봉', '', '', '성남시'],
+    ['도착지', '옛골', 37.43073, 127.07073, ''],
   ]);
-  ws['!cols'] = [{ wch: 8 }, { wch: 18 }, { wch: 12 }, { wch: 12 }];
+  ws['!cols'] = [{ wch: 8 }, { wch: 18 }, { wch: 12 }, { wch: 12 }, { wch: 14 }];
   const help = XLSX.utils.aoa_to_sheet([
     ['GPX 경로 만들기 도우미 — 지점 양식 사용법'],
     [''],
@@ -2681,6 +3089,9 @@ async function downloadExcelTemplate() {
     ['• 구분: 출발지 · 경유지 · 도착지. 비워 두면 첫 줄이 출발지, 마지막 줄이 도착지가 됩니다.'],
     ['• 장소명: 지도 핀, 구간별 정보 표, GPX·KML 파일의 지점 이름으로 쓰입니다.'],
     ['• 위도·경도: 37.44470 처럼 소수점 숫자로 적으세요. 37°26\'41"N 형식도 읽습니다.'],
+    ['• 위도·경도를 비워 두면 장소명으로 OpenStreetMap·브이월드에서 찾아 채웁니다. (예시의 이수봉 줄)'],
+    ['   - 좌표가 있는 다른 지점 주변(약 15 km)에서 먼저 찾습니다. 같은 이름이 흔하면 지역 칸에 「서초구」처럼 적어 주세요.'],
+    ['   - 버스정류장·건물·마을 이름은 잘 찾지만, 봉우리는 엉뚱한 곳이 나올 수 있으니 불러온 뒤 지도에서 꼭 확인하세요.'],
     [`• 지점은 출발·도착 포함 ${EXCEL_MAX_STOPS}개까지 넣을 수 있습니다.`],
     ['• 좌표 얻는 법: 이 앱에서 지도를 우클릭(휴대폰은 길게 누르기)하거나 산·지역 검색으로 지점을 정하면 입력칸에 위도·경도가 나옵니다.'],
   ]);
