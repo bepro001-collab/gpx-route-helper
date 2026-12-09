@@ -291,8 +291,7 @@
 
     /* 프로필 */
     .profile-row { display: grid; grid-template-columns: repeat(6, 1fr); gap: 5px; }
-    .profile-row .profile-btn { grid-column: span 2; }              /* 윗줄: 등산·도보·러닝 */
-    .profile-row .profile-btn:nth-child(n+4) { grid-column: span 3; } /* 아랫줄: 자전거·산악자전거 */
+    .profile-row .profile-btn { grid-column: span 2; }   /* 3개씩 두 줄: 등산·도보·러닝 / 자전거·산악자전거·자동차 */
     .profile-btn {
       padding: 6px 3px; font-size: 11px;
       border: 1px solid #dde1e7; border-radius: 7px;
@@ -701,6 +700,7 @@
       <button class="profile-btn" data-profile="running" onclick="selectProfile(this)" title="도보 경로 + 러닝 속도(평지 1 km 약 6분)로 시간 계산">🏃 러닝</button>
       <button class="profile-btn" data-profile="cycling-regular" onclick="selectProfile(this)">🚴 자전거</button>
       <button class="profile-btn" data-profile="cycling-mountain" onclick="selectProfile(this)" title="임도·비포장 산길도 이용하는 산악자전거(MTB) 경로">🚵 산악자전거</button>
+      <button class="profile-btn" data-profile="driving-car" onclick="selectProfile(this)" title="자동차 도로 경로 · 실시간 교통은 반영하지 않음 (막히지 않을 때 기준 시간)">🚗 자동차</button>
     </div>
   </div>
 
@@ -877,6 +877,7 @@ const BROUTER_PROFILES = {
   'foot-walking':    'hiking-beta',
   'cycling-regular': 'trekking',
   'cycling-mountain': 'mtb',
+  'driving-car':     'car-fast',
 };
 
 /** 경로 유형 레이블 (단일 정의 — openGpxModal·downloadGpx 공용) */
@@ -886,6 +887,7 @@ const PROFILE_LABELS = {
   'cycling-regular': '자전거경로',
   'cycling-mountain': '산악자전거경로',
   'running':          '러닝경로',
+  'driving-car':      '자동차경로',
 };
 
 /** 로컬 날짜 YYYY-MM-DD (UTC 아님 — 한국 자정 이후 하루 어긋남 방지) */
@@ -957,7 +959,7 @@ function calcDifficulty(ascent, dist) {
 }
 
 /** 경로 정보 바 일괄 업데이트 */
-let routeIsBike = false, routeIsRun = false, routeDurSec = 0;     // 구간표 시간 계산용 (자전거는 엔진 시간을 거리 비율로 나눔)
+let routeEngineTime = false, routeIsRun = false, routeDurSec = 0;  // 구간표 시간 계산용 (자전거·자동차는 엔진 시간을 거리 비율로 나눔)
 let shownTotals = { ascent: 0, descent: 0 };   // 정보 바에 표시한 오르막·내리막 (구간표 합계를 맞추는 데 사용)
 function updateInfoBar({ dist, durText, ascent, descent }) {
   shownTotals = { ascent, descent };
@@ -965,6 +967,11 @@ function updateInfoBar({ dist, durText, ascent, descent }) {
   $el['rib-duration'].textContent = durText;
   $el['rib-ascent'].textContent   = '+' + Math.round(ascent) + ' m';
   $el['rib-descent'].textContent  = '-' + Math.round(descent) + ' m';
+  if (selectedProfile === 'driving-car') {   // 난이도는 걷기·자전거용 — 자동차는 표시하지 않음
+    $el['rib-diff'].textContent = '-';
+    $el['rib-diff'].className   = 'rib-val';
+    return;
+  }
   const { cls, text } = calcDifficulty(ascent, dist);
   $el['rib-diff'].textContent = text;
   $el['rib-diff'].className   = 'rib-val diff-pill ' + cls;
@@ -1343,7 +1350,7 @@ function renderLegTable() {
     legs.push({ name: `${stops[k].name}→${stops[k+1].name}`, dist, up, down,
                 sec: routeIsRun ? estimateRunSeconds(seg) : estimateHikeSeconds(seg) });
   }
-  if (routeIsBike) {   // 자전거: 엔진이 계산한 전체 시간을 구간 거리 비율로 나눔
+  if (routeEngineTime) {   // 자전거·자동차: 엔진이 계산한 전체 시간을 구간 거리 비율로 나눔
     const totalDist = legs.reduce((a, l) => a + l.dist, 0) || 1;
     legs.forEach(l => { l.sec = routeDurSec * l.dist / totalDist; });
   }
@@ -1679,10 +1686,10 @@ function drawRoute(geojson, engine = 'ors', orsFailReason = null) {
   // 통계
   const props   = feature.properties ?? {};
   const summary = props.summary ?? {};
-  // 등산·도보·러닝은 오르막·내리막을 반영해 직접 계산, 자전거·산악자전거는 엔진 계산값
-  routeIsBike = selectedProfile.startsWith('cycling');
+  // 등산·도보·러닝은 오르막·내리막을 반영해 직접 계산, 자전거·산악자전거·자동차는 엔진 계산값
+  routeEngineTime = selectedProfile.startsWith('cycling') || selectedProfile === 'driving-car';
   routeIsRun  = selectedProfile === 'running';
-  const durSec = routeIsBike ? (summary.duration ?? 0)
+  const durSec = routeEngineTime ? (summary.duration ?? 0)
                : routeIsRun  ? estimateRunSeconds(routePoints)
                : estimateHikeSeconds(routePoints);
   routeDurSec = durSec;
@@ -1704,6 +1711,7 @@ function drawRoute(geojson, engine = 'ors', orsFailReason = null) {
   } else {
     note.textContent = 'OpenRouteService로 계산했습니다';
   }
+  if (selectedProfile === 'driving-car') note.textContent += ' · 시간은 실시간 교통 미반영(막히지 않을 때 기준)';
   note.style.display = 'block';
 
   $el['route-overlay'].style.display = 'flex';
