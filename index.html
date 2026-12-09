@@ -967,13 +967,13 @@ function calcDifficulty(ascent, dist) {
 /** 경로 정보 바 일괄 업데이트 */
 let routeEngineTime = false, routeIsRun = false, routeDurSec = 0;  // 구간표 시간 계산용 (자전거·자동차는 엔진 시간을 거리 비율로 나눔)
 let shownTotals = { ascent: 0, descent: 0 };   // 정보 바에 표시한 오르막·내리막 (구간표 합계를 맞추는 데 사용)
-function updateInfoBar({ dist, durText, ascent, descent }) {
+function updateInfoBar({ dist, durText, ascent, descent, noDifficulty = false }) {
   shownTotals = { ascent, descent };
   $el['rib-distance'].textContent = distFmt(dist);
   $el['rib-duration'].textContent = durText;
   $el['rib-ascent'].textContent   = '+' + Math.round(ascent) + ' m';
   $el['rib-descent'].textContent  = '-' + Math.round(descent) + ' m';
-  if (selectedProfile === 'driving-car') {   // 난이도는 걷기·자전거용 — 자동차는 표시하지 않음
+  if (noDifficulty) {   // 난이도는 걷기·자전거용 — 자동차 경로는 표시하지 않음
     $el['rib-diff'].textContent = '-';
     $el['rib-diff'].className   = 'rib-val';
     return;
@@ -1326,8 +1326,9 @@ function getRouteStops() {
 
 // 구간별 거리·오르막·내리막·시간 (화면 구간표와 엑셀 저장 공용). 경로가 없으면 null
 function computeLegs() {
-  const stops = routeFromFind ? getRouteStops() : [];
-  if (stops.length < 2 || routePoints.length < 2) return null;
+  if (!routeFromFind) return null;
+  const stops = getRouteStops();
+  if (stops.length < 2 || routePoints.length < 2 || stopsKey(stops) !== routeStopsKey) return null;
 
   // 경유지마다 경로 위에서 가장 가까운 점을 앞에서부터 차례로 찾아 구간 경계로 사용
   const cut = [0];
@@ -1572,6 +1573,7 @@ function onCoordInput() {
   $el['find-btn'].disabled = !(hasEndpoints && wpOk);   // 키가 없어도 BRouter로 찾을 수 있음
   $el['share-btn'].disabled = !(hasEndpoints && wpOk);
   $el['xlsx-btn'].disabled = !collectStopsForSheet().length;
+  if (routeFromFind) renderLegTable();   // 지점이 바뀌면 옛 경로의 구간표는 숨김 (다시 찾으면 나타남)
 }
 
 // ──────────────────────────────────────────
@@ -1599,21 +1601,23 @@ async function findRoute() {
     if (!isNaN(lat) && !isNaN(lng)) coords.push([lng, lat]);
   }
   coords.push([goalLng, goalLat]);
+  // 계산하는 동안 경로 유형·지점을 바꿔도 이 요청의 결과는 요청할 때 기준으로 표시
+  const req = { profile: selectedProfile, key: stopsKey(getRouteStops()) };
 
   // 1) 키가 있으면 OpenRouteService 먼저 → 2) 키가 없거나 실패하면 BRouter로 자동 대체
   let orsFailReason = null;
   try {
     if (apiKey) {
       try {
-        const geojson = await fetchOrsRoute(coords, apiKey);
-        drawRoute(geojson, 'ors');
+        const geojson = await fetchOrsRoute(coords, apiKey, req.profile);
+        drawRoute(geojson, 'ors', null, req);
         return;
       } catch (e) {
         orsFailReason = orsErrorText(e.message);
       }
     }
-    const geojson = await fetchBrouterRoute(coords);
-    drawRoute(geojson, 'brouter', orsFailReason);
+    const geojson = await fetchBrouterRoute(coords, req.profile);
+    drawRoute(geojson, 'brouter', orsFailReason, req);
   } catch (e) {
     let msg = e.message;
     if (orsFailReason) msg = `OpenRouteService: ${orsFailReason} / BRouter: ${msg}`;
@@ -1625,8 +1629,8 @@ async function findRoute() {
   }
 }
 
-async function fetchOrsRoute(coords, apiKey) {
-  const orsProfile = ORS_PROFILES[selectedProfile] || selectedProfile;
+async function fetchOrsRoute(coords, apiKey, profile = selectedProfile) {
+  const orsProfile = ORS_PROFILES[profile] || profile;
   const resp = await fetch(`${ORS_BASE}/${orsProfile}/geojson`, {
     method: 'POST',
     headers: { 'Authorization': apiKey, 'Content-Type': 'application/json' },
@@ -1643,14 +1647,19 @@ function orsErrorText(msg) {
   if (/HTTP 40[13]/.test(msg)) return 'API 키가 올바르지 않습니다.';
   if (/HTTP 429/.test(msg))    return '오늘 사용 한도를 넘었습니다.';
   if (msg.includes('2010'))    return '경로를 찾지 못했습니다.';
+  const m = msg.match(/routable point within a radius of ([\d.]+) meters of specified coordinate (\d+)/);
+  if (m) {
+    const i = +m[2];
+    return `${i === 0 ? '출발지' : `${i + 1}번째 지점`} 근처(${Math.round(+m[1])} m 안)에 이 경로 유형으로 갈 수 있는 길이 없습니다.`;
+  }
   return msg;
 }
 
 /** BRouter 경로 요청 → ORS와 같은 모양(GeoJSON + summary/ascent/descent)으로 변환 */
-async function fetchBrouterRoute(coords) {
+async function fetchBrouterRoute(coords, profile = selectedProfile) {
   const lonlats = coords.map(([lng, lat]) => `${lng.toFixed(6)},${lat.toFixed(6)}`).join('|');
-  const profile = BROUTER_PROFILES[selectedProfile] || 'hiking-mountain';
-  const url = `${BROUTER_BASE}?lonlats=${lonlats}&profile=${profile}&alternativeidx=0&format=geojson`;
+  const brProfile = BROUTER_PROFILES[profile] || 'hiking-mountain';
+  const url = `${BROUTER_BASE}?lonlats=${lonlats}&profile=${brProfile}&alternativeidx=0&format=geojson`;
   let resp;
   try { resp = await fetch(url); }
   catch { throw new Error('BRouter 서버에 연결하지 못했습니다. 잠시 후 다시 시도해 보세요.'); }
@@ -1681,9 +1690,14 @@ async function fetchBrouterRoute(coords) {
 // 경로 그리기 + 하단 정보 바 업데이트
 // ──────────────────────────────────────────
 let routeEngineName = '';   // 엑셀 저장용: 이 경로를 계산한 서비스
-function drawRoute(geojson, engine = 'ors', orsFailReason = null) {
+let routeProfile = '';      // 이 경로를 계산한 경로 유형 (그 뒤 버튼을 바꿔도 그대로)
+let routeStopsKey = '';     // 이 경로를 계산한 지점들 — 지점이 바뀌면 구간 정보를 쓰지 않음
+const stopsKey = stops => stops.map(s => `${(+s.lat).toFixed(6)},${(+s.lng).toFixed(6)}`).join('|');
+function drawRoute(geojson, engine = 'ors', orsFailReason = null, req = {}) {
   routeFromFind = true;
   routeEngineName = engine === 'brouter' ? 'BRouter' : 'OpenRouteService';
+  routeProfile  = req.profile ?? selectedProfile;
+  routeStopsKey = req.key ?? stopsKey(getRouteStops());
   if (routeLayer) map.removeLayer(routeLayer);
   // 검색 핀이 남아있으면 경로 그리기와 함께 제거
   if (viewMarker) { map.removeLayer(viewMarker); viewMarker = null; }
@@ -1704,8 +1718,8 @@ function drawRoute(geojson, engine = 'ors', orsFailReason = null) {
   const props   = feature.properties ?? {};
   const summary = props.summary ?? {};
   // 등산·도보·러닝은 오르막·내리막을 반영해 직접 계산, 자전거·산악자전거·자동차는 엔진 계산값
-  routeEngineTime = selectedProfile.startsWith('cycling') || selectedProfile === 'driving-car';
-  routeIsRun  = selectedProfile === 'running';
+  routeEngineTime = routeProfile.startsWith('cycling') || routeProfile === 'driving-car';
+  routeIsRun  = routeProfile === 'running';
   const durSec = routeEngineTime ? (summary.duration ?? 0)
                : routeIsRun  ? estimateRunSeconds(routePoints)
                : estimateHikeSeconds(routePoints);
@@ -1715,6 +1729,7 @@ function drawRoute(geojson, engine = 'ors', orsFailReason = null) {
     durText: durFmt(durSec),
     ascent:  props.ascent  ?? 0,
     descent: props.descent ?? 0,
+    noDifficulty: routeProfile === 'driving-car',
   });
 
   // 어느 엔진으로 계산했는지 표시
@@ -1728,7 +1743,7 @@ function drawRoute(geojson, engine = 'ors', orsFailReason = null) {
   } else {
     note.textContent = 'OpenRouteService로 계산했습니다';
   }
-  if (selectedProfile === 'driving-car') note.textContent += ' · 시간은 실시간 교통 미반영(막히지 않을 때 기준)';
+  if (routeProfile === 'driving-car') note.textContent += ' · 시간은 실시간 교통 미반영(막히지 않을 때 기준)';
   note.style.display = 'block';
 
   $el['route-overlay'].style.display = 'flex';
@@ -1757,7 +1772,10 @@ function openGpxModal(format = 'gpx') {
   const ext = { kml: 'KML', xlsx: '엑셀' }[format] || 'GPX';
   $el['gpx-modal-title'].textContent = `${{ kml: '🌍', xlsx: '📊' }[format] || '💾'} ${ext} 파일명 입력`;
   $el['gpx-modal-hint'].textContent  = `.${format} 확장자는 자동으로 붙습니다. 비워두면 기본 이름으로 저장됩니다.`
-    + (format === 'xlsx' && !computeLegs() ? ' 아직 경로를 찾지 않아 「지점」 시트만 저장됩니다.' : '');
+    + (format !== 'xlsx' || computeLegs() ? ''
+      : routeFromFind ? ' 경로를 찾은 뒤 지점이 바뀌어 「지점」 시트만 저장됩니다. 「경로 찾기」를 다시 누르면 「구간」 시트도 들어갑니다.'
+      : routePoints.length ? ' 불러온 GPX 경로에는 구간 정보가 없어 「지점」 시트만 저장됩니다.'
+      : ' 아직 경로를 찾지 않아 「지점」 시트만 저장됩니다.');
   $el['gpx-modal-input'].value = defaultFileName();
   $el['gpx-modal-overlay'].classList.add('open');
   $el['gpx-modal-input'].select();
@@ -2781,22 +2799,105 @@ function stopRole(v) {
 const inKorea = (la, ln) => la >= 32 && la <= 39.6 && ln >= 123 && ln <= 132.5;
 
 // 통합 문서에서 [{role, name, lat, lng}] (출발 → 경유… → 도착 순서) 와 안내 정보를 뽑음
+// 「구간」 형식: 한 줄에 구간 하나 (번호 · 출발 · 도착 …) — 앱이 저장한 「구간」 시트와 같은 모양
+const LEG_FROM = ['출발', '출발지', '출발점', '시작', '시작점', 'from', 'start'];
+const LEG_TO   = ['도착', '도착지', '도착점', '종점', '끝', 'to', 'end'];
+const TEMPLATE_EXAMPLE = ['원터골 입구', '매봉', '이수봉', '옛골'];   // 📄 양식의 예시 지점 (그대로 두면 다른 시트를 씀)
+
+function findLegHeader(rows) {
+  for (let r = 0; r < Math.min(rows.length, 30); r++) {
+    let from, to, region;
+    rows[r].forEach((cell, c) => {
+      const h = normText(cell);
+      if (from === undefined && LEG_FROM.includes(h)) from = c;
+      else if (to === undefined && LEG_TO.includes(h)) to = c;
+      else if (region === undefined && headerField(cell) === 'region') region = c;
+    });
+    if (from !== undefined && to !== undefined) return { row: r, from, to, region };
+  }
+  return null;
+}
+
+function parseLegSheet(rows, head, rowNo) {
+  const pts = [], errors = [];
+  let prev = null;
+  for (let i = head.row + 1; i < rows.length; i++) {
+    const row = rows[i];
+    const a = String(row[head.from] ?? '').trim(), b = String(row[head.to] ?? '').trim();
+    if (!a && !b) continue;   // 빈 줄 · 합계 줄
+    if (!a || !b) { errors.push(`${rowNo(i)}번째 줄: 출발과 도착을 모두 적어 주세요`); continue; }
+    const region = head.region !== undefined ? String(row[head.region] ?? '').trim() : '';
+    if (!prev) pts.push({ name: a, region, row: rowNo(i) });
+    else if (placeKey(a) !== placeKey(prev.name))
+      errors.push(`${rowNo(i)}번째 줄: 출발 「${a}」이(가) 윗줄의 도착 「${prev.name}」과(와) 다릅니다 (구간이 이어지도록 적어 주세요)`);
+    prev = { name: b, region, row: rowNo(i) };
+    pts.push(prev);
+  }
+  if (errors.length) {
+    const more = errors.length > 3 ? ` 외 ${errors.length - 3}건` : '';
+    throw new SheetError(errors.slice(0, 3).join(' / ') + more);
+  }
+  if (pts.length < 2) throw new SheetError('「구간」 표에 구간이 없습니다. 출발·도착 장소명을 한 줄 이상 적어 주세요.');
+  if (pts.length > EXCEL_MAX_STOPS) throw new SheetError(`지점이 ${pts.length}개입니다. 경로 계산은 ${EXCEL_MAX_STOPS}개까지 됩니다.`);
+  const stops = pts.map((p, i) => ({ ...p, role: i === 0 ? 'start' : i === pts.length - 1 ? 'end' : 'wp',
+                                     lat: null, lng: null, lookup: true }));
+  return { stops, swapped: 0 };
+}
+
+// 앱이 저장한 엑셀의 「경로 유형」 줄 → 경로 유형 버튼 값
+function findSavedProfile(sheets) {
+  for (const sh of sheets) for (const row of sh.rows.slice(0, 15)) {
+    if (normText(row[0]) !== '경로유형') continue;
+    const label = String(row.slice(1).find(v => String(v).trim()) ?? '').trim();
+    const key = Object.keys(PROFILE_LABELS).find(k => PROFILE_LABELS[k] === label);
+    if (key) return key;
+  }
+  return null;
+}
+
+// 통합 문서에서 지점 목록을 뽑음: 「지점」 형식(구분·장소명·위도·경도)과 「구간」 형식(출발·도착) 모두
 function parseStopsFromWorkbook(XLSX, wb) {
-  let ws = null, rows = null, head = null;
-  const sheets = wb.SheetNames.map(sn => ({ ws: wb.Sheets[sn],
-    rows: XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, defval: '', blankrows: true, raw: true }) }));
-  // 1차: 위도·경도 제목이 있는 줄 (모든 시트) → 2차: 장소명 제목만 있는 줄
+  const sheets = wb.SheetNames.map(sn => {
+    const ws = wb.Sheets[sn];
+    const r0 = ws['!ref'] ? XLSX.utils.decode_range(ws['!ref']).s.r : 0;   // 시트가 1행이 아닌 곳에서 시작할 때
+    const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', blankrows: true, raw: true });
+    return { rows, rowNo: i => r0 + i + 1, legHead: findLegHeader(rows) };
+  });
+  // 지점 형식: 1차 위도·경도 제목이 있는 줄 (모든 시트) → 2차 장소명 제목만 있는 줄 (구간 표 시트는 제외)
+  let pointSh = null, head = null;
   for (const nameOnly of [false, true]) {
     for (const sh of sheets) {
+      if (nameOnly && sh.legHead) continue;
       const h = findHeaderRow(sh.rows, nameOnly);
-      if (h) { ws = sh.ws; rows = sh.rows; head = h; break; }
+      if (h) { pointSh = sh; head = h; break; }
     }
     if (head) break;
   }
-  if (!head) throw new SheetError('장소명·위도·경도 열을 찾지 못했습니다. 첫 줄에 「구분 · 장소명 · 위도 · 경도」 제목을 적어 주세요. (📄 양식 참고)');
+  const legSh = sheets.find(sh => sh.legHead);
+  const attempt = fn => { try { return [fn(), null]; } catch (e) { if (e instanceof SheetError) return [null, e]; throw e; } };
+  let [point, pointErr] = head ? attempt(() => parsePointSheet(pointSh.rows, head, pointSh.rowNo)) : [null, null];
+  const [leg, legErr]   = legSh ? attempt(() => parseLegSheet(legSh.rows, legSh.legHead, legSh.rowNo)) : [null, null];
+  const profile = findSavedProfile(sheets);
 
-  const r0 = ws['!ref'] ? XLSX.utils.decode_range(ws['!ref']).s.r : 0;   // 시트가 1행이 아닌 곳에서 시작할 때
-  const rowNo = i => r0 + i + 1;
+  // 둘 다 있으면 좌표가 있는 「지점」을 씀. 단, 지점 시트가 양식 예시 그대로면 사용자가 채운 「구간」을 씀
+  const pointStops = point?.stops || [];
+  const isExample = point && point.stops.length === TEMPLATE_EXAMPLE.length
+    && point.stops.every((s, i) => s.name === TEMPLATE_EXAMPLE[i]);
+  if (isExample && (leg || legErr)) point = null;
+  if (point) return { ...point, source: 'point', profile };
+  if (leg) {
+    // 지점 시트에 같은 이름의 좌표가 있으면 그대로 씀 (나머지는 장소명으로 찾음)
+    for (const st of leg.stops) {
+      const hit = pointStops.find(p => p.lat != null && placeKey(p.name) === placeKey(st.name));
+      if (hit) Object.assign(st, { lat: hit.lat, lng: hit.lng, lookup: false });
+    }
+    return { ...leg, source: 'leg', profile };
+  }
+  throw pointErr || legErr || new SheetError('지점 표를 찾지 못했습니다. 첫 줄에 「구분 · 장소명 · 위도 · 경도」 또는 「번호 · 출발 · 도착」 제목을 적어 주세요. (📄 양식 참고)');
+}
+
+// 「지점」 형식 시트 → [{role, name, lat, lng}] (출발 → 경유… → 도착 순서)
+function parsePointSheet(rows, head, rowNo) {
   const { cols } = head;
   const errors = [];
   const items = [];
@@ -3107,6 +3208,12 @@ function cancelExcelLookup(msg = '⏹ 지점을 직접 바꿔서 엑셀 장소�
   _excelBusy = false;
   showExcelStatus(msg);
 }
+// 「등산」으로 · 「자동차」로 (받침에 따라 조사)
+function withRo(w) {
+  const c = w.charCodeAt(w.length - 1);
+  const jong = c >= 0xAC00 && c <= 0xD7A3 ? (c - 0xAC00) % 28 : -1;
+  return `「${w}」${jong === -1 ? '(으)로' : jong === 0 || jong === 8 ? '로' : '으로'}`;
+}
 async function loadExcelFile(input) {
   const file = input.files[0];
   input.value = '';   // 같은 파일을 고쳐서 다시 고를 수 있게
@@ -3120,7 +3227,7 @@ async function loadExcelFile(input) {
     const wb = /\.csv$/i.test(file.name) || file.type === 'text/csv'
       ? XLSX.read(decodeCsv(buf), { type: 'string', raw: true })
       : XLSX.read(buf);
-    const { stops, swapped } = parseStopsFromWorkbook(XLSX, wb);
+    const { stops, swapped, source, profile } = parseStopsFromWorkbook(XLSX, wb);
     let report = '';
     if (stops.some(s => s.lookup)) {
       const my = ++_excelSeq;
@@ -3137,12 +3244,15 @@ async function loadExcelFile(input) {
       report = lookupReport(rep);
     }
     applyExcelStops(stops);
+    const pBtn = profile && document.querySelector(`.profile-btn[data-profile="${profile}"]`);
+    if (pBtn) selectProfile(pBtn);
     const nWp = stops.length - 2;
     const allSet = stops.every(s => s.lat != null);
-    showExcelStatus(`✅ 「${file.name}」에서 지점 ${stops.length}개를 불러왔습니다 (출발 1 · 경유 ${nWp} · 도착 1).`
+    showExcelStatus(`✅ 「${file.name}」${source === 'leg' ? '의 구간 표' : ''}에서 지점 ${stops.length}개를 불러왔습니다 (출발 1 · 경유 ${nWp} · 도착 1).`
+      + (pBtn ? ` 경로 유형은 저장할 때처럼 ${withRo(pBtn.textContent.replace(/^[^\p{L}]+/u, '').trim())} 맞췄습니다.` : '')
       + (swapped ? ` 위도·경도가 바뀐 ${swapped}줄은 바로잡았습니다.` : '')
       + (report ? '\n' + report : '')
-      + (allSet ? '\n경로 유형을 고르고 「경로 찾기」를 누르세요.' : ''));
+      + (allSet ? '\n좌측 메뉴에서 지점을 확인·수정한 뒤 「경로 찾기」를 누르세요.' : ''));
   } catch (e) {
     showExcelStatus('⚠️ ' + (e instanceof SheetError ? e.message
       : '파일을 읽지 못했습니다. 엑셀(.xlsx, .xls) 또는 CSV 파일인지 확인해 주세요.'), true);
@@ -3175,7 +3285,8 @@ function collectStopsForSheet() {
   const num = v => (v === '' || !isFinite(+v)) ? '' : +(+v).toFixed(6);
   const out = [];
   const push = (role, name, la, ln) => {
-    const lat = num(la), lng = num(ln);
+    let lat = num(la), lng = num(ln);
+    if (lat === '' || lng === '') lat = lng = '';   // 위도·경도 중 하나만 있으면 위치 없음으로 (다시 불러올 때 오류 방지)
     if (name || (lat !== '' && lng !== '')) out.push({ role, name: name || '', lat, lng });
   };
   push('출발지', placeNames.start, $el['start-lat'].value, $el['start-lng'].value);
@@ -3209,6 +3320,7 @@ async function downloadXlsx(customName) {
         const d = haversine(st, routePoints[i]);
         if (d < best) { best = d; bi = i; }
       }
+      if (st.role === '출발지') bi = 0;
       if (st.role === '도착지') bi = routePoints.length - 1;
       from = bi;
       row.push(Math.round(routePoints[bi].ele ?? 0), +(cum[bi] / 1000).toFixed(2));
@@ -3225,7 +3337,7 @@ async function downloadXlsx(customName) {
     const km = m => +(m / 1000).toFixed(2);
     const aoa = [
       ['경로 이름', safeName],
-      ['경로 유형', PROFILE_LABELS[selectedProfile] || '경로'],
+      ['경로 유형', PROFILE_LABELS[routeProfile] || '경로'],
       ['계산한 서비스', routeEngineName],
       ['총 거리(km)', km(r.total.dist)],
       ['예상 시간', durFmt(r.total.sec) + (routeEngineTime ? '' : ' (휴식 제외)')],
@@ -3236,7 +3348,7 @@ async function downloadXlsx(customName) {
       ...r.legs.map((l, i) => [i + 1, r.stops[i].name, r.stops[i + 1].name, km(l.dist), l.up, l.down, durFmt(l.sec)]),
       ['합계', '', '', km(r.total.dist), r.total.up, r.total.down, durFmt(r.total.sec)],
     ];
-    if (selectedProfile === 'driving-car') aoa.splice(5, 0, ['', '시간은 실시간 교통 미반영 (막히지 않을 때 기준)']);
+    if (routeProfile === 'driving-car') aoa.splice(5, 0, ['', '시간은 실시간 교통 미반영 (막히지 않을 때 기준)']);
     const ws2 = XLSX.utils.aoa_to_sheet(aoa);
     ws2['!cols'] = [{ wch: 16 }, { wch: 18 }, { wch: 18 }, { wch: 10 }, { wch: 10 }, { wch: 10 }, { wch: 12 }];
     XLSX.utils.book_append_sheet(wb, ws2, '구간');
@@ -3256,22 +3368,41 @@ async function downloadExcelTemplate() {
     ['도착지', '옛골', 37.43073, 127.07073, ''],
   ]);
   ws['!cols'] = [{ wch: 8 }, { wch: 18 }, { wch: 12 }, { wch: 12 }, { wch: 14 }];
+  const legWs = XLSX.utils.aoa_to_sheet([   // 앱의 「📊 엑셀로 저장」 구간 표와 같은 모양
+    ['번호', '출발', '도착', '거리(km)', '오르막(m)', '내리막(m)', '예상 시간'],
+    [1, '원터골 입구', '매봉'],
+    [2, '매봉', '이수봉'],
+    [3, '이수봉', '옛골'],
+  ]);
+  legWs['!cols'] = [{ wch: 6 }, { wch: 18 }, { wch: 18 }, { wch: 10 }, { wch: 10 }, { wch: 10 }, { wch: 12 }];
   const help = XLSX.utils.aoa_to_sheet([
     ['GPX 경로 만들기 도우미 — 지점 양식 사용법'],
     [''],
-    ['• 「지점」 시트에 한 줄에 지점 하나씩, 지나가는 순서대로 적으세요. (예시 줄은 지우고 바꿔 쓰세요)'],
+    ['• 「지점」 시트와 「구간」 시트 중 편한 쪽 하나만 채우세요. 안 쓰는 시트는 예시 그대로 두거나 지워도 됩니다. (둘 다 고치면 「지점」 시트를 씁니다)'],
+    ['• 앱의 「📊 엑셀로 저장」으로 만든 파일도 그대로 불러올 수 있습니다.'],
+    [''],
+    ['■ 「구간」 시트'],
+    ['• 한 줄에 구간 하나씩 출발·도착 장소명을 적으세요. 윗줄의 도착이 다음 줄의 출발과 같아야 합니다.'],
+    ['• 첫 줄의 출발 = 출발지, 줄마다의 도착 = 경유지, 마지막 줄의 도착 = 도착지가 됩니다.'],
+    ['• 거리·오르막·내리막·예상 시간 칸은 비워 두세요. 「경로 찾기」를 누르면 앱이 계산합니다.'],
+    ['• 위도·경도 칸이 없어 장소명으로 위치를 찾습니다. 정확한 위치가 필요하면 「지점」 시트를 쓰세요.'],
+    [''],
+    ['■ 「지점」 시트'],
+    ['• 한 줄에 지점 하나씩, 지나가는 순서대로 적으세요. (예시 줄은 지우고 바꿔 쓰세요)'],
     ['• 구분: 출발지 · 경유지 · 도착지. 비워 두면 첫 줄이 출발지, 마지막 줄이 도착지가 됩니다.'],
     ['• 장소명: 지도 핀, 구간별 정보 표, GPX·KML 파일의 지점 이름으로 쓰입니다.'],
     ['• 위도·경도: 37.44470 처럼 소수점 숫자로 적으세요. 37°26\'41"N 형식도 읽습니다.'],
-    ['• 위도·경도를 비워 두면 장소명으로 OpenStreetMap·브이월드에서 찾아 채웁니다. (예시의 이수봉 줄)'],
+    ['• 위도·경도를 비워 두면 장소명으로 OpenStreetMap·브이월드에서 찾아 채웁니다. (예시의 이수봉 줄, 「구간」 시트도 같은 방식)'],
     ['   - 좌표가 있는 다른 지점 주변(약 15 km)에서 먼저 찾습니다. 같은 이름이 흔하면 지역 칸에 「서초구」처럼 적어 주세요.'],
     ['   - 버스정류장·건물·마을 이름은 잘 찾지만, 봉우리는 엉뚱한 곳이 나올 수 있으니 불러온 뒤 지도에서 꼭 확인하세요.'],
     [`• 지점은 출발·도착 포함 ${EXCEL_MAX_STOPS}개까지 넣을 수 있습니다.`],
+    ['• 불러오면 좌측 메뉴의 출발지·경유지·도착지에 채워집니다. 고칠 곳을 고친 뒤 「경로 찾기」를 누르세요.'],
     ['• 좌표 얻는 법: 이 앱에서 지도를 우클릭(휴대폰은 길게 누르기)하거나 산·지역 검색으로 지점을 정하면 입력칸에 위도·경도가 나옵니다.'],
   ]);
   help['!cols'] = [{ wch: 100 }];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, '지점');
+  XLSX.utils.book_append_sheet(wb, legWs, '구간');
   XLSX.utils.book_append_sheet(wb, help, '사용법');
   XLSX.writeFile(wb, 'GPX_지점_양식.xlsx');
 }
