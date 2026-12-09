@@ -328,6 +328,30 @@
       display: flex; flex-direction: column; gap: 14px;
     }
     #gpx-modal h3 { margin: 0; font-size: 15px; color: #1a1a1a; }
+    /* 구글 어스에서 경로 보기 안내 */
+    #ge-modal-overlay {
+      display: none; position: fixed; inset: 0;
+      background: rgba(0,0,0,.45); z-index: 9999;
+      align-items: center; justify-content: center;
+    }
+    #ge-modal-overlay.open { display: flex; }
+    #ge-modal {
+      background: #fff; border-radius: 14px; padding: 24px 22px 18px;
+      width: 380px; max-width: 92vw; max-height: 90vh; overflow-y: auto;
+      box-shadow: 0 8px 32px rgba(0,0,0,.22);
+      display: flex; flex-direction: column; gap: 12px; font-size: 13px; color: #333; line-height: 1.55;
+    }
+    #ge-modal h3 { margin: 0; font-size: 15px; color: #1a1a1a; }
+    #ge-modal p { margin: 0; }
+    #ge-modal ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+    #ge-modal b { color: #1d4ed8; }
+    #ge-modal .ge-tip { font-size: 12px; color: #666; background: #f8fafc; border-radius: 8px; padding: 8px 10px; }
+    #ge-modal-btns { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+    #ge-modal-btns button { padding: 8px 14px; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; border: none; }
+    #ge-modal-btns .ge-sub { background: #f1f5f9; color: #555; }
+    #ge-modal-btns .ge-sub:hover { background: #e2e8f0; }
+    #ge-modal-btns .ge-main { background: linear-gradient(135deg,#3b82f6,#1d4ed8); color: #fff; }
+    #ge-modal-btns .ge-main:hover { opacity: .9; }
     #gpx-modal-input {
       width: 100%; box-sizing: border-box;
       padding: 10px 12px; font-size: 14px;
@@ -764,7 +788,7 @@
     <button id="reset-btn" onclick="resetAll()">↺ 초기화</button>
     <button id="gpx-import-btn" onclick="document.getElementById('gpx-file-input').click()">📂 GPX 불러오기</button>
     <button id="gmaps-btn" title="지금 보이는 지도 영역을 구글 지도 새 탭에서 엽니다" onclick="openInGoogleMaps()">🌐 구글 지도에서 보기</button>
-    <button id="gearth-btn" title="지금 보이는 지도 영역을 구글 어스(웹) 새 탭에서 엽니다" onclick="openInGoogleEarth()">🌍 구글 어스에서 보기</button>
+    <button id="gearth-btn" title="구글 어스(웹)를 새 탭에서 엽니다 · 경로가 있으면 경로 파일(KML)을 함께 받고 여는 방법을 안내합니다" onclick="openInGoogleEarth()">🌍 구글 어스에서 보기</button>
     <button id="gps-btn" title="내 현재 위치를 지도에 표시합니다 (다시 누르면 끄기)" onclick="toggleGps()">📍 내 위치</button>
     <div id="gps-status"></div>
     <input type="file" id="gpx-file-input" accept=".gpx" style="display:none" onchange="loadGpxFile(this)">
@@ -850,6 +874,25 @@
     <div id="gpx-modal-btns">
       <button id="gpx-modal-cancel" onclick="closeGpxModal()">취소</button>
       <button id="gpx-modal-confirm" onclick="confirmGpxDownload()">저장</button>
+    </div>
+  </div>
+</div>
+
+<!-- 구글 어스에서 경로 보기 안내 (경로가 있을 때) -->
+<div id="ge-modal-overlay" onclick="if(event.target===this)closeEarthModal()">
+  <div id="ge-modal" role="dialog" aria-labelledby="ge-modal-title">
+    <h3 id="ge-modal-title">🌍 구글 어스에서 경로 보기</h3>
+    <p>구글 어스(웹)는 링크만으로 경로를 열 수 없어서, 경로 파일(KML)을 한 번 불러와야 합니다.</p>
+    <ol>
+      <li>아래 <b>「KML 받고 구글 어스 열기」</b>를 누르면 <span id="ge-file-name">경로.kml</span> 파일이 저장되고, 구글 어스가 새 탭에서 경로 위치로 열립니다.</li>
+      <li>구글 어스 <b>왼쪽 위 로고</b>를 눌러 메뉴를 엽니다.</li>
+      <li><b>왼쪽 아래 「로컬 KML 편집기」</b> → <b>「기기에서 KML/Z 열기」</b>를 누르고, 방금 받은 파일을 고릅니다.</li>
+    </ol>
+    <p class="ge-tip">💡 컴퓨터에 구글 어스 프로(설치형)가 있으면 받은 KML 파일을 더블클릭하는 것만으로 경로가 열립니다.</p>
+    <div id="ge-modal-btns">
+      <button class="ge-sub" onclick="closeEarthModal()">닫기</button>
+      <button class="ge-sub" onclick="closeEarthModal(); openEarthView()">지도 위치만 보기</button>
+      <button class="ge-main" onclick="openEarthWithRoute()">KML 받고 구글 어스 열기</button>
     </div>
   </div>
 </div>
@@ -1004,16 +1047,38 @@ function openInGoogleMaps() {
 }
 
 // 구글 어스에서 보기 — 현재 지도 중심과 화면에 보이는 범위를 카메라 거리로 바꿔 새 탭으로 연다
-function openInGoogleEarth() {
-  const c = map.getCenter();
-  // 화면 세로로 보이는 실제 거리(m) → 시야각 35°로 그만큼 보이는 카메라 거리
-  const visibleH = map.distance(map.containerPointToLatLng([0, 0]),
-                                map.containerPointToLatLng([0, map.getSize().y]));
-  const FOV = 35;
+// 구글 어스(웹)를 c 중심, 세로로 visibleH(m)가 보이게 새 탭으로 엶
+function openEarthAt(c, visibleH) {
+  const FOV = 35;   // 시야각 35°로 visibleH가 보이는 카메라 거리
   const range = Math.max(300, Math.round(visibleH / (2 * Math.tan(FOV / 2 * Math.PI / 180))));
   // 형식: @위도,경도,지면고도a,카메라거리d,시야각y,방위h,기울기t,회전r (기울기 0 = 위에서 내려다봄)
   const cam = `@${c.lat.toFixed(6)},${c.lng.toFixed(6)},0a,${range}d,${FOV}y,0h,0t,0r`;
   window.open('https://earth.google.com/web/' + cam, '_blank', 'noopener');
+}
+// 지금 보이는 지도 영역 그대로
+function openEarthView() {
+  openEarthAt(map.getCenter(), map.distance(map.containerPointToLatLng([0, 0]),
+                                            map.containerPointToLatLng([0, map.getSize().y])));
+}
+// 경로가 있으면 KML 받기 + 여는 방법 안내, 없으면 지금 영역만
+function openInGoogleEarth() {
+  if (!routePoints.length) { openEarthView(); return; }
+  document.getElementById('ge-file-name').textContent = `「${defaultFileName()}.kml」`;
+  document.getElementById('ge-modal-overlay').classList.add('open');
+  document.querySelector('#ge-modal .ge-main').focus();
+}
+function closeEarthModal() {
+  document.getElementById('ge-modal-overlay').classList.remove('open');
+}
+// 구글 어스를 경로가 다 보이게 연 뒤 KML 파일 저장 (새 탭을 먼저 열어야 팝업 차단을 피함)
+function openEarthWithRoute() {
+  closeEarthModal();
+  if (!routePoints.length) return;
+  const b = L.latLngBounds(routePoints.map(p => [p.lat, p.lng]));
+  const ns = map.distance(b.getSouthWest(), b.getNorthWest());
+  const ew = map.distance(b.getSouthWest(), b.getSouthEast());
+  openEarthAt(b.getCenter(), Math.max(ns, ew * 0.6) * 1.4);   // 가로로 긴 경로는 화면 비율만큼 더 멀리
+  downloadKml('');
 }
 
 // ──────────────────────────────────────────
@@ -2642,6 +2707,8 @@ function drawElevChart(points) {
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
     if ($el['gpx-modal-overlay']?.classList.contains('open')) { closeGpxModal(); return; } // 모달 우선
+    const ge = document.getElementById('ge-modal-overlay');
+    if (ge?.classList.contains('open')) { closeEarthModal(); return; }
     if (pickMode)  { clearPickMode(); }           // 지도 클릭 선택 모드 취소
     if (ctxMenu)   { closeContextMenu(); }         // 컨텍스트 메뉴 닫기
     closeMobileMenu();                              // 휴대폰 메뉴 서랍 닫기
