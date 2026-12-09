@@ -239,9 +239,11 @@
     .move-btn.edge .edge-label { font-size: 5px; font-weight: 700; letter-spacing: 0; }
 
     /* 프로필 */
-    .profile-row { display: flex; gap: 5px; }
+    .profile-row { display: grid; grid-template-columns: repeat(6, 1fr); gap: 5px; }
+    .profile-row .profile-btn { grid-column: span 2; }              /* 윗줄: 등산·도보·러닝 */
+    .profile-row .profile-btn:nth-child(n+4) { grid-column: span 3; } /* 아랫줄: 자전거·산악자전거 */
     .profile-btn {
-      flex: 1; padding: 6px 3px; font-size: 11px;
+      padding: 6px 3px; font-size: 11px;
       border: 1px solid #dde1e7; border-radius: 7px;
       background: #f7f8fa; cursor: pointer; text-align: center; transition: all .15s;
     }
@@ -617,7 +619,9 @@
     <div class="profile-row">
       <button class="profile-btn selected" data-profile="foot-hiking" onclick="selectProfile(this)">🥾 등산</button>
       <button class="profile-btn" data-profile="foot-walking" onclick="selectProfile(this)">🚶 도보</button>
+      <button class="profile-btn" data-profile="running" onclick="selectProfile(this)" title="도보 경로 + 러닝 속도(평지 1 km 약 6분)로 시간 계산">🏃 러닝</button>
       <button class="profile-btn" data-profile="cycling-regular" onclick="selectProfile(this)">🚴 자전거</button>
+      <button class="profile-btn" data-profile="cycling-mountain" onclick="selectProfile(this)" title="임도·비포장 산길도 이용하는 산악자전거(MTB) 경로">🚵 산악자전거</button>
     </div>
   </div>
 
@@ -783,10 +787,14 @@ let wpCounter = 0;
 const ORS_BASE = 'https://api.openrouteservice.org/v2/directions';
 // 키 없이 쓰는 무료 경로 서버 (ORS 키가 없거나 ORS 요청이 실패하면 자동 사용)
 const BROUTER_BASE = 'https://brouter.de/brouter';
+// 러닝은 두 엔진 모두 전용 프로필이 없어 도보 경로를 사용 (시간만 러닝 속도로 계산)
+const ORS_PROFILES = { 'running': 'foot-walking' };
 const BROUTER_PROFILES = {
+  'running':         'hiking-beta',
   'foot-hiking':     'hiking-mountain',
   'foot-walking':    'hiking-beta',
   'cycling-regular': 'trekking',
+  'cycling-mountain': 'mtb',
 };
 
 /** 경로 유형 레이블 (단일 정의 — openGpxModal·downloadGpx 공용) */
@@ -794,6 +802,8 @@ const PROFILE_LABELS = {
   'foot-hiking':     '등산경로',
   'foot-walking':    '도보경로',
   'cycling-regular': '자전거경로',
+  'cycling-mountain': '산악자전거경로',
+  'running':          '러닝경로',
 };
 
 /** 로컬 날짜 YYYY-MM-DD (UTC 아님 — 한국 자정 이후 하루 어긋남 방지) */
@@ -834,7 +844,7 @@ const htmlEsc = s => String(s)
  * 산길(돌·뿌리·계단)과 일반 등산객 걸음을 반영해 0.8배 속도로 계산
  * 고도 잡음을 줄이려고 약 50 m 구간 단위로 경사를 계산
  */
-function estimateHikeSeconds(points) {
+function estimateHikeSeconds(points, speedFactor = 0.8) {
   if (!points || points.length < 2) return 0;
   let hours = 0, segDist = 0, base = points[0];
   for (let i = 1; i < points.length; i++) {
@@ -842,7 +852,7 @@ function estimateHikeSeconds(points) {
     if (segDist >= 50 || i === points.length - 1) {
       if (segDist > 0) {
         const slope = ((points[i].ele ?? 0) - (base.ele ?? 0)) / segDist;
-        const kmh   = 0.8 * 6 * Math.exp(-3.5 * Math.abs(slope + 0.05));
+        const kmh   = speedFactor * 6 * Math.exp(-3.5 * Math.abs(slope + 0.05));
         hours += (segDist / 1000) / kmh;
       }
       base = points[i]; segDist = 0;
@@ -850,6 +860,10 @@ function estimateHikeSeconds(points) {
   }
   return hours * 3600;
 }
+
+/** 예상 러닝 시간(초) — 같은 토블러 곡선을 평지 시속 10 km(1 km 6분)가 되도록 키움 (오르막일수록 느려짐) */
+const RUN_SPEED_FACTOR = 10 / (6 * Math.exp(-3.5 * 0.05));
+const estimateRunSeconds = points => estimateHikeSeconds(points, RUN_SPEED_FACTOR);
 
 /** 난이도 계산 — ascent(m), dist(m) → { cls, text } */
 function calcDifficulty(ascent, dist) {
@@ -861,6 +875,7 @@ function calcDifficulty(ascent, dist) {
 }
 
 /** 경로 정보 바 일괄 업데이트 */
+let routeIsBike = false, routeIsRun = false, routeDurSec = 0;     // 구간표 시간 계산용 (자전거는 엔진 시간을 거리 비율로 나눔)
 let shownTotals = { ascent: 0, descent: 0 };   // 정보 바에 표시한 오르막·내리막 (구간표 합계를 맞추는 데 사용)
 function updateInfoBar({ dist, durText, ascent, descent }) {
   shownTotals = { ascent, descent };
@@ -1167,7 +1182,12 @@ function renderLegTable() {
       if (de > 0) up += de; else down -= de;
     }
     rawUp += up; rawDown += down;
-    legs.push({ name: `${stops[k].name}→${stops[k+1].name}`, dist, up, down, sec: estimateHikeSeconds(seg) });
+    legs.push({ name: `${stops[k].name}→${stops[k+1].name}`, dist, up, down,
+                sec: routeIsRun ? estimateRunSeconds(seg) : estimateHikeSeconds(seg) });
+  }
+  if (routeIsBike) {   // 자전거: 엔진이 계산한 전체 시간을 구간 거리 비율로 나눔
+    const totalDist = legs.reduce((a, l) => a + l.dist, 0) || 1;
+    legs.forEach(l => { l.sec = routeDurSec * l.dist / totalDist; });
   }
   const kUp   = rawUp   > 0 ? shownTotals.ascent  / rawUp   : 0;
   const kDown = rawDown > 0 ? shownTotals.descent / rawDown : 0;
@@ -1414,7 +1434,8 @@ async function findRoute() {
 }
 
 async function fetchOrsRoute(coords, apiKey) {
-  const resp = await fetch(`${ORS_BASE}/${selectedProfile}/geojson`, {
+  const orsProfile = ORS_PROFILES[selectedProfile] || selectedProfile;
+  const resp = await fetch(`${ORS_BASE}/${orsProfile}/geojson`, {
     method: 'POST',
     headers: { 'Authorization': apiKey, 'Content-Type': 'application/json' },
     body: JSON.stringify({ coordinates: coords, elevation: true, instructions: false }),
@@ -1488,10 +1509,13 @@ function drawRoute(geojson, engine = 'ors', orsFailReason = null) {
   // 통계
   const props   = feature.properties ?? {};
   const summary = props.summary ?? {};
-  // 등산·도보는 오르막·내리막을 반영한 예상 시간, 자전거는 엔진 계산값
-  const durSec = selectedProfile === 'cycling-regular'
-    ? (summary.duration ?? 0)
-    : estimateHikeSeconds(routePoints);
+  // 등산·도보·러닝은 오르막·내리막을 반영해 직접 계산, 자전거·산악자전거는 엔진 계산값
+  routeIsBike = selectedProfile.startsWith('cycling');
+  routeIsRun  = selectedProfile === 'running';
+  const durSec = routeIsBike ? (summary.duration ?? 0)
+               : routeIsRun  ? estimateRunSeconds(routePoints)
+               : estimateHikeSeconds(routePoints);
+  routeDurSec = durSec;
   updateInfoBar({
     dist:    summary.distance ?? 0,
     durText: durFmt(durSec),
