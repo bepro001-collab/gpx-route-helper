@@ -645,7 +645,7 @@
     <div class="place-name" id="start-name-label"></div>
     <div class="name-row">
       <input type="text" class="place-name-input" id="start-name" maxlength="60" placeholder="장소명 (선택)"
-        oninput="onNameTyped('start', this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();findCoordsForName('start')}">
+        oninput="onNameTyped('start', this.value)" onkeydown="if(event.key==='Enter'&&!event.isComposing){event.preventDefault();findCoordsForName('start')}">
       <button class="set-btn name-find-btn" onclick="findCoordsForName('start')" title="이 이름으로 위치 후보 찾기 (OpenStreetMap · 브이월드)">🔎 찾기</button>
     </div>
     <div class="name-cands" id="start-cands"></div>
@@ -678,7 +678,7 @@
     <div class="place-name" id="goal-name-label"></div>
     <div class="name-row">
       <input type="text" class="place-name-input" id="goal-name" maxlength="60" placeholder="장소명 (선택)"
-        oninput="onNameTyped('end', this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();findCoordsForName('end')}">
+        oninput="onNameTyped('end', this.value)" onkeydown="if(event.key==='Enter'&&!event.isComposing){event.preventDefault();findCoordsForName('end')}">
       <button class="set-btn name-find-btn" onclick="findCoordsForName('end')" title="이 이름으로 위치 후보 찾기 (OpenStreetMap · 브이월드)">🔎 찾기</button>
     </div>
     <div class="name-cands" id="goal-cands"></div>
@@ -1173,6 +1173,8 @@ function closeContextMenu() {
 // 좌표 적용
 // ──────────────────────────────────────────
 function applyPickedCoord(type, latlng) {
+  cancelExcelLookup();
+  if (isPhone() && hasPin(type)) setPlaceName(type, '');
   if (type === 'start') {
     $el['start-lat'].value = latlng.lat.toFixed(6);
     $el['start-lng'].value = latlng.lng.toFixed(6);
@@ -1207,11 +1209,16 @@ function placeEndpointMarker(type, latlng) {
 }
 
 // ──────────────────────────────────────────
-// 장소명: 엑셀·산 검색에서 가져온 지점 이름
-// 지도에서 다시 찍거나, 핀을 끌거나, 좌표를 직접 고치면 기본 이름(출발지·경유지 N·도착지)으로 돌아감
+// 장소명: 엑셀·산 검색에서 가져오거나 장소명 칸에 적은 지점 이름
+// PC: 핀을 옮겨도 이름 유지 (칸에서 직접 고칠 수 있음)
+// 휴대폰: 이름 칸이 없으므로, 이미 있던 핀을 옮기면 이름을 지움 (옛 이름이 엉뚱한 곳에 남지 않게)
 // ──────────────────────────────────────────
 const placeNames = { start: '', end: '' };
 const wpNames = {};   // 경유지 id → 장소명
+// (아래 두 상태는 시작할 때 공유 링크 처리에서도 쓰이므로 여기서 미리 선언)
+const _candSeq = {};   // 칸별 🔎 찾기 요청 번호 — 닫거나 이름을 고치면 올라가서 늦게 온 결과를 버림
+// 엑셀 장소명 찾기 진행 상태 — 찾는 동안 초기화하거나 지점을 직접 바꾸면 취소 (끝난 뒤 엑셀 지점이 덮어쓰지 않게)
+let _excelSeq = 0, _excelBusy = false;
 function getPlaceName(type) {
   return type.startsWith('wp-') ? (wpNames[+type.slice(3)] || '') : (placeNames[type] || '');
 }
@@ -1240,6 +1247,8 @@ function setPlaceName(type, name) {
 }
 // 사용자가 입력칸에 이름을 적을 때
 function onNameTyped(type, value) {
+  cancelExcelLookup();
+  closeCands(type);   // 이름을 고치면 이전 후보 목록·「찾는 중」은 닫음
   storePlaceName(type, value);
   onCoordInput();
   if (routeFromFind && $el['leg-card'].style.display !== 'none') renderLegTable();
@@ -1253,7 +1262,16 @@ function refreshMarkerTooltip(type) {
   const name = getPlaceName(type);
   m.setTooltipContent(`${label}${name ? ' · ' + htmlEsc(name) : ''} (끌어서 옮기기)`);
 }
-function onCoordTyped(type) { onCoordInput(); }
+function hasPin(type) {
+  if (type === 'start') return !!startMarker;
+  if (type === 'end')   return !!endMarker;
+  return !!wpMarkers[+type.slice(3)];
+}
+function onCoordTyped(type) {
+  cancelExcelLookup();
+  if (isPhone() && hasPin(type)) setPlaceName(type, '');
+  onCoordInput();
+}
 // 파일 기본 이름: 장소명이 있으면 「원터골-매봉-옛골」, 없으면 「등산경로_날짜」
 function defaultFileName() {
   const label = PROFILE_LABELS[selectedProfile] || '경로';
@@ -1265,6 +1283,8 @@ function defaultFileName() {
 // 핀을 끌어서 옮기면 좌표 입력칸을 고치고, 이미 찾은 경로가 있으면 자동으로 다시 계산
 let routeFromFind = false;   // 지금 지도에 있는 경로가 '경로 찾기' 결과인지 (GPX 불러오기 경로는 제외)
 function onPinDragged(type, latlng) {
+  cancelExcelLookup();
+  if (isPhone()) setPlaceName(type, '');
   if (type === 'start' || type === 'end') {
     const pre = type === 'start' ? 'start' : 'goal';
     $el[`${pre}-lat`].value = latlng.lat.toFixed(6);
@@ -1384,7 +1404,7 @@ function addWaypoint(latlng = null) {
     <div class="place-name" id="wp-name-label-${id}"></div>
     <div class="name-row">
       <input type="text" class="place-name-input" id="wp-name-${id}" maxlength="60" placeholder="장소명 (선택)"
-        oninput="onNameTyped('wp-${id}', this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();findCoordsForName('wp-${id}')}">
+        oninput="onNameTyped('wp-${id}', this.value)" onkeydown="if(event.key==='Enter'&&!event.isComposing){event.preventDefault();findCoordsForName('wp-${id}')}">
       <button class="set-btn name-find-btn" onclick="findCoordsForName('wp-${id}')" title="이 이름으로 위치 후보 찾기 (OpenStreetMap · 브이월드)">🔎 찾기</button>
     </div>
     <div class="name-cands" id="wp-cands-${id}"></div>
@@ -1853,6 +1873,9 @@ function resetAll() {
   if (pickMode) clearPickMode();
   // 진행 중인 산 검색 요청 취소
   if (_searchAbortCtrl) { _searchAbortCtrl.abort(); _searchAbortCtrl = null; }
+  $el['search-go-btn'].disabled = false;
+  if ($el['search-results'].querySelector('.search-loading')) $el['search-results'].innerHTML = '';
+  cancelExcelLookup('');
   ['start-lat','start-lng','goal-lat','goal-lng'].forEach(id => { $el[id].value = ''; });
   if (startMarker)      { map.removeLayer(startMarker);      startMarker      = null; }
   if (endMarker)        { map.removeLayer(endMarker);        endMarker        = null; }
@@ -1925,6 +1948,7 @@ function parseAndDisplayGpx(xmlStr, fileName) {
 
   if (points.length < 2) throw new Error('유효한 좌표가 2개 미만입니다.');
 
+  cancelExcelLookup();
   // ── 기존 레이어 정리 ──
   if (routeLayer)       { map.removeLayer(routeLayer);       routeLayer       = null; }
   if (startMarker)      { map.removeLayer(startMarker);      startMarker      = null; }
@@ -1983,17 +2007,34 @@ function parseAndDisplayGpx(xmlStr, fileName) {
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let _osmLast = 0;   // OpenStreetMap 검색은 1초에 1번까지 (이용 규칙)
 async function osmSearch(query, { limit = 10, area = null, signal = null } = {}) {
-  const wait = _osmLast + 1100 - Date.now();
-  if (wait > 0) await sleep(wait);
-  _osmLast = Date.now();
+  // 여러 곳에서 동시에 불러도 1.1초 간격이 지켜지도록 차례(시각)를 먼저 잡아 둠
+  const slot = Math.max(Date.now(), _osmLast + 1100);
+  _osmLast = slot;
+  if (slot > Date.now()) await sleep(slot - Date.now());
+  if (signal?.aborted) throw new DOMException('취소', 'AbortError');
   const p = new URLSearchParams({
     q: query, format: 'json', countrycodes: 'kr',
     limit, 'accept-language': 'ko', dedupe: 1, addressdetails: 1,
   });
   if (area) { p.set('viewbox', [area.minLng, area.maxLat, area.maxLng, area.minLat].join(',')); p.set('bounded', 1); }
-  const resp = await fetch('https://nominatim.openstreetmap.org/search?' + p, { signal });
-  if (!resp.ok) throw new Error(`서버 오류 (${resp.status})`);
-  return (await resp.json()).map(item => {
+  const ctl = new AbortController();
+  let timedOut = false;
+  const tid = setTimeout(() => { timedOut = true; ctl.abort(); }, 10000);
+  const onAbort = () => ctl.abort();
+  signal?.addEventListener('abort', onAbort);
+  let data;
+  try {
+    const resp = await fetch('https://nominatim.openstreetmap.org/search?' + p, { signal: ctl.signal });
+    if (!resp.ok) throw new Error(`서버 오류 (${resp.status})`);
+    data = await resp.json();
+  } catch (e) {
+    if (timedOut) throw new Error('OpenStreetMap 응답 시간 초과');
+    throw e;
+  } finally {
+    clearTimeout(tid);
+    signal?.removeEventListener('abort', onAbort);
+  }
+  return data.map(item => {
     const addr = item.address || {};
     const parts = item.display_name.split(', ');
     return {
@@ -2214,6 +2255,7 @@ function viewSearchResult(lat, lng, name) {
 }
 
 function setFromSearch(type, lat, lng, name) {
+  cancelExcelLookup();
   const latlng = L.latLng(lat, lng);
   if (type === 'start') {
     $el['start-lat'].value = lat.toFixed(6);
@@ -2663,11 +2705,12 @@ function headerField(cell) {
   }
   return null;
 }
-function findHeaderRow(rows) {
+function findHeaderRow(rows, nameOnly = false) {
   for (let r = 0; r < Math.min(rows.length, 20); r++) {
     const cols = {};
     rows[r].forEach((cell, c) => { const f = headerField(cell); if (f && cols[f] === undefined) cols[f] = c; });
-    if ((cols.lat !== undefined && cols.lng !== undefined) || cols.both !== undefined || cols.name !== undefined) return { row: r, cols };
+    const hasCoord = (cols.lat !== undefined && cols.lng !== undefined) || cols.both !== undefined;
+    if (nameOnly ? (!hasCoord && cols.name !== undefined) : hasCoord) return { row: r, cols };
   }
   return null;
 }
@@ -2711,11 +2754,15 @@ const inKorea = (la, ln) => la >= 32 && la <= 39.6 && ln >= 123 && ln <= 132.5;
 // 통합 문서에서 [{role, name, lat, lng}] (출발 → 경유… → 도착 순서) 와 안내 정보를 뽑음
 function parseStopsFromWorkbook(XLSX, wb) {
   let ws = null, rows = null, head = null;
-  for (const sn of wb.SheetNames) {
-    const cand = wb.Sheets[sn];
-    const r = XLSX.utils.sheet_to_json(cand, { header: 1, defval: '', blankrows: true, raw: true });
-    const h = findHeaderRow(r);
-    if (h) { ws = cand; rows = r; head = h; break; }
+  const sheets = wb.SheetNames.map(sn => ({ ws: wb.Sheets[sn],
+    rows: XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, defval: '', blankrows: true, raw: true }) }));
+  // 1차: 위도·경도 제목이 있는 줄 (모든 시트) → 2차: 장소명 제목만 있는 줄
+  for (const nameOnly of [false, true]) {
+    for (const sh of sheets) {
+      const h = findHeaderRow(sh.rows, nameOnly);
+      if (h) { ws = sh.ws; rows = sh.rows; head = h; break; }
+    }
+    if (head) break;
   }
   if (!head) throw new SheetError('장소명·위도·경도 열을 찾지 못했습니다. 첫 줄에 「구분 · 장소명 · 위도 · 경도」 제목을 적어 주세요. (📄 양식 참고)');
 
@@ -2858,6 +2905,7 @@ function rankCandidates(stop, cands, centroid) {
 }
 
 function closeCands(type) {
+  _candSeq[type] = (_candSeq[type] || 0) + 1;
   const box = candsBox(type);
   if (box) { box.innerHTML = ''; box.style.display = 'none'; }
 }
@@ -2894,6 +2942,8 @@ async function findCoordsForName(type) {
   const box = candsBox(type);
   box.innerHTML = '<div class="search-loading">찾는 중</div>';
   box.style.display = 'block';
+  const my = _candSeq[type] = (_candSeq[type] || 0) + 1;
+  const stale = () => _candSeq[type] !== my || !nameInput(type);
   let cands = [], wide = false;
   try {
     const alt = name.replace(ALT_SUFFIX, '');
@@ -2901,10 +2951,10 @@ async function findCoordsForName(type) {
     if (alt && alt !== name) cands = [...cands, ...await lookupPlace(alt, area)];
     if (!cands.length) { cands = await lookupPlace(name, null); wide = true; }   // 주변에 없으면 전국에서
   } catch {
-    if (nameInput(type)) showCandsMessage(type, '⚠️ 검색하지 못했습니다. 인터넷 연결을 확인해 주세요.');
+    if (!stale()) showCandsMessage(type, '⚠️ 검색하지 못했습니다. 인터넷 연결을 확인해 주세요.');
     return;
   }
-  if (!nameInput(type) || nameInput(type).value.trim() !== name) return;   // 그사이 칸이 지워졌거나 이름이 바뀜
+  if (stale()) return;   // 그사이 칸이 지워졌거나, 닫혔거나, 이름이 바뀌었거나, 다시 찾기를 누름
   const ranked = rankCandidates({ name }, cands, centroid).slice(0, 6);
   if (!ranked.length) { showCandsMessage(type, `「${name}」을(를) 찾지 못했습니다. 「🖱 지도 선택」으로 찍어 주세요.`); return; }
 
@@ -2944,7 +2994,7 @@ function clusterCount(stop, cands) {
   return reps.length || Infinity;
 }
 
-async function fillCoordsByName(stops, onProgress) {
+async function fillCoordsByName(stops, onProgress, isCancelled = () => false) {
   const todo = stops.filter(s => s.lookup);
   const known = () => stops.filter(s => s.lat != null && isFinite(s.lat));
   const setFound = (s, pick) => { s.lat = pick.cand.lat; s.lng = pick.cand.lng; s.pick = pick; };
@@ -2953,6 +3003,7 @@ async function fillCoordsByName(stops, onProgress) {
   if (!known().length) {
     let i = 0;
     for (const s of todo) {
+      if (isCancelled()) return null;
       onProgress(`🔎 장소명으로 좌표 찾는 중… 기준점 정하기 (${++i}/${todo.length}) ${s.name}`);
       const alt = s.name.replace(ALT_SUFFIX, '');
       try {
@@ -2972,6 +3023,7 @@ async function fillCoordsByName(stops, onProgress) {
   let i = 0;
   for (const s of todo) {
     i++;
+    if (isCancelled()) return null;
     if (s.pick) continue;
     onProgress(`🔎 장소명으로 좌표 찾는 중… (${i}/${todo.length}) ${s.name}`);
     const base = known();
@@ -2986,6 +3038,7 @@ async function fillCoordsByName(stops, onProgress) {
     const pick = pickCandidate(s, cands, centroidOf(base));
     if (pick) setFound(s, pick);
   }
+  if (isCancelled()) return null;
 
   return {
     found:   todo.filter(s => s.pick),
@@ -3019,6 +3072,12 @@ function decodeCsv(buf) {
   catch { return new TextDecoder('euc-kr').decode(buf); }
 }
 
+function cancelExcelLookup(msg = '⏹ 지점을 직접 바꿔서 엑셀 장소명 찾기를 멈췄습니다. 엑셀 파일을 다시 불러오면 처음부터 찾습니다.') {
+  if (!_excelBusy) return;
+  _excelSeq++;
+  _excelBusy = false;
+  showExcelStatus(msg);
+}
 async function loadExcelFile(input) {
   const file = input.files[0];
   input.value = '';   // 같은 파일을 고쳐서 다시 고를 수 있게
@@ -3035,9 +3094,18 @@ async function loadExcelFile(input) {
     const { stops, swapped } = parseStopsFromWorkbook(XLSX, wb);
     let report = '';
     if (stops.some(s => s.lookup)) {
+      const my = ++_excelSeq;
+      const cancelled = () => my !== _excelSeq;
+      _excelBusy = true;
       $el['excel-load-btn'].disabled = true;
-      try { report = lookupReport(await fillCoordsByName(stops, msg => showExcelStatus(msg))); }
-      finally { $el['excel-load-btn'].disabled = false; }
+      let rep;
+      try { rep = await fillCoordsByName(stops, msg => { if (!cancelled()) showExcelStatus(msg); }, cancelled); }
+      finally {
+        $el['excel-load-btn'].disabled = false;
+        if (!cancelled()) _excelBusy = false;
+      }
+      if (cancelled() || !rep) return;   // 그사이 초기화·직접 지정 → 아무것도 덮어쓰지 않음
+      report = lookupReport(rep);
     }
     applyExcelStops(stops);
     const nWp = stops.length - 2;
