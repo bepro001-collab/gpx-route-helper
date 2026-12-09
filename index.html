@@ -420,6 +420,7 @@
     #leg-table tr.total td { font-weight: 700; border-bottom: none; color: #111827; }
     #leg-table .up { color: #dc2626; } #leg-table .down { color: #2563eb; }
     .btn-share { background: #fff; border: 1px solid #c7d2fe; color: #4338ca; }
+    .btn-xlsx  { background: #fff; border: 1px solid #86efac; color: #15803d; }
     .btn-share:hover:not(:disabled) { background: #eef2ff; }
 
     /* 드래그 앤 드롭 수신 중 오버레이 */
@@ -728,6 +729,11 @@
   <!-- KML 다운로드 (구글 어스용) -->
   <button class="btn btn-kml" id="kml-btn" onclick="openGpxModal('kml')" disabled="" title="구글 어스(웹·Pro)에서 열 수 있는 KML 파일로 저장">
     🌍 KML 파일 다운로드 (구글 어스용)
+  </button>
+
+  <!-- 엑셀로 저장 (지점·구간) -->
+  <button class="btn btn-xlsx" id="xlsx-btn" onclick="openGpxModal('xlsx')" disabled title="출발·경유·도착지와 구간별 정보를 엑셀 파일로 저장 (「엑셀로 지점 불러오기」로 다시 불러올 수 있음)">
+    📊 엑셀로 저장 (지점·구간)
   </button>
 
   <!-- 경로 공유 링크 -->
@@ -1069,7 +1075,7 @@ function initMap() {
     'rib-diff','rib-avg-slope','rib-max-slope',
     'waypoints-list','map-hint','btn-set-start','btn-set-end',
     'gpx-modal-overlay','gpx-modal-input','gpx-modal-title','gpx-modal-hint','kml-btn',   // 파일명 모달·KML 버튼
-    'engine-note','gps-btn','gps-status','share-btn','leg-card','leg-table',
+    'engine-note','gps-btn','gps-status','share-btn','leg-card','leg-table','xlsx-btn',
     'excel-status','start-name','goal-name','excel-load-btn',
   ].forEach(id => { $el[id] = document.getElementById(id); });
 
@@ -1318,10 +1324,10 @@ function getRouteStops() {
   return stops;
 }
 
-function renderLegTable() {
-  const card = $el['leg-card'];
+// 구간별 거리·오르막·내리막·시간 (화면 구간표와 엑셀 저장 공용). 경로가 없으면 null
+function computeLegs() {
   const stops = routeFromFind ? getRouteStops() : [];
-  if (stops.length < 3 || routePoints.length < 2) { card.style.display = 'none'; return; }
+  if (stops.length < 2 || routePoints.length < 2) return null;
 
   // 경유지마다 경로 위에서 가장 가까운 점을 앞에서부터 차례로 찾아 구간 경계로 사용
   const cut = [0];
@@ -1356,16 +1362,24 @@ function renderLegTable() {
   }
   const kUp   = rawUp   > 0 ? shownTotals.ascent  / rawUp   : 0;
   const kDown = rawDown > 0 ? shownTotals.descent / rawDown : 0;
-  const T = { dist: 0, sec: 0 };
-  const rows = legs.map(l => {
-    T.dist += l.dist; T.sec += l.sec;
-    return `<tr><td>${htmlEsc(l.name)}</td><td>${distFmt(l.dist)}</td><td class="up">+${Math.round(l.up * kUp)}</td>
-      <td class="down">-${Math.round(l.down * kDown)}</td><td>${durFmt(l.sec)}</td></tr>`;
-  });
+  legs.forEach(l => { l.up = Math.round(l.up * kUp); l.down = Math.round(l.down * kDown); });
+  const T = { dist: 0, sec: 0, up: Math.round(shownTotals.ascent), down: Math.round(shownTotals.descent) };
+  legs.forEach(l => { T.dist += l.dist; T.sec += l.sec; });
+  return { legs, total: T, stops };
+}
+
+function renderLegTable() {
+  const card = $el['leg-card'];
+  const r = computeLegs();
+  if (!r || r.stops.length < 3) { card.style.display = 'none'; return; }
+  const { legs, total: T } = r;
+  const rows = legs.map(l =>
+    `<tr><td>${htmlEsc(l.name)}</td><td>${distFmt(l.dist)}</td><td class="up">+${l.up}</td>
+      <td class="down">-${l.down}</td><td>${durFmt(l.sec)}</td></tr>`);
   $el['leg-table'].innerHTML =
     `<tr><th>구간</th><th>거리</th><th>오르막</th><th>내리막</th><th>예상</th></tr>${rows.join('')}
-     <tr class="total"><td>합계</td><td>${distFmt(T.dist)}</td><td class="up">+${Math.round(shownTotals.ascent)}</td>
-     <td class="down">-${Math.round(shownTotals.descent)}</td><td>${durFmt(T.sec)}</td></tr>`;
+     <tr class="total"><td>합계</td><td>${distFmt(T.dist)}</td><td class="up">+${T.up}</td>
+     <td class="down">-${T.down}</td><td>${durFmt(T.sec)}</td></tr>`;
   card.style.display = 'block';
 }
 
@@ -1557,6 +1571,7 @@ function onCoordInput() {
   });
   $el['find-btn'].disabled = !(hasEndpoints && wpOk);   // 키가 없어도 BRouter로 찾을 수 있음
   $el['share-btn'].disabled = !(hasEndpoints && wpOk);
+  $el['xlsx-btn'].disabled = !collectStopsForSheet().length;
 }
 
 // ──────────────────────────────────────────
@@ -1665,8 +1680,10 @@ async function fetchBrouterRoute(coords) {
 // ──────────────────────────────────────────
 // 경로 그리기 + 하단 정보 바 업데이트
 // ──────────────────────────────────────────
+let routeEngineName = '';   // 엑셀 저장용: 이 경로를 계산한 서비스
 function drawRoute(geojson, engine = 'ors', orsFailReason = null) {
   routeFromFind = true;
+  routeEngineName = engine === 'brouter' ? 'BRouter' : 'OpenRouteService';
   if (routeLayer) map.removeLayer(routeLayer);
   // 검색 핀이 남아있으면 경로 그리기와 함께 제거
   if (viewMarker) { map.removeLayer(viewMarker); viewMarker = null; }
@@ -1735,11 +1752,12 @@ function setDownloadEnabled(on) {
 let downloadFormat = 'gpx'; // 파일명 모달이 저장할 형식: 'gpx' | 'kml'
 
 function openGpxModal(format = 'gpx') {
-  if (!routePoints.length) return;
+  if (format === 'xlsx' ? !collectStopsForSheet().length : !routePoints.length) return;
   downloadFormat = format;
-  const ext = format === 'kml' ? 'KML' : 'GPX';
-  $el['gpx-modal-title'].textContent = `${format === 'kml' ? '🌍' : '💾'} ${ext} 파일명 입력`;
-  $el['gpx-modal-hint'].textContent  = `.${format} 확장자는 자동으로 붙습니다. 비워두면 기본 이름으로 저장됩니다.`;
+  const ext = { kml: 'KML', xlsx: '엑셀' }[format] || 'GPX';
+  $el['gpx-modal-title'].textContent = `${{ kml: '🌍', xlsx: '📊' }[format] || '💾'} ${ext} 파일명 입력`;
+  $el['gpx-modal-hint'].textContent  = `.${format} 확장자는 자동으로 붙습니다. 비워두면 기본 이름으로 저장됩니다.`
+    + (format === 'xlsx' && !computeLegs() ? ' 아직 경로를 찾지 않아 「지점」 시트만 저장됩니다.' : '');
   $el['gpx-modal-input'].value = defaultFileName();
   $el['gpx-modal-overlay'].classList.add('open');
   $el['gpx-modal-input'].select();
@@ -1753,7 +1771,9 @@ function closeGpxModal() {
 function confirmGpxDownload() {
   const raw = $el['gpx-modal-input'].value.trim();
   closeGpxModal();
-  if (downloadFormat === 'kml') downloadKml(raw); else downloadGpx(raw);
+  if (downloadFormat === 'kml') downloadKml(raw);
+  else if (downloadFormat === 'xlsx') downloadXlsx(raw);
+  else downloadGpx(raw);
 }
 
 // GPX 다운로드
@@ -1908,6 +1928,7 @@ function resetAll() {
   setDownloadEnabled(false);
   $el['find-btn'].disabled         = true;
   $el['share-btn'].disabled        = true;
+  $el['xlsx-btn'].disabled         = true;
   if (gpsWatchId !== null) updateGpsStatus();   // 내 위치 켜져 있으면 진행 정보만 지움
   $el['reset-btn'].style.display   = 'none';
   $el['search-results'].innerHTML  = '';
@@ -3144,6 +3165,83 @@ function applyExcelStops(stops) {
   showResetBtn();
   const pts = stops.filter(has);
   if (pts.length) map.fitBounds(L.latLngBounds(pts.map(p => [p.lat, p.lng])), { ...routeFitOptions(), maxZoom: 16 });
+}
+
+// ──────────────────────────────────────────
+// 엑셀로 저장: 「지점」 시트(불러오기 양식과 같은 모양) + 「구간」 시트(경로를 찾았을 때)
+// ──────────────────────────────────────────
+// 지점 목록 [구분, 장소명, 위도, 경도] — 위치나 이름 중 하나라도 있는 지점만
+function collectStopsForSheet() {
+  const num = v => (v === '' || !isFinite(+v)) ? '' : +(+v).toFixed(6);
+  const out = [];
+  const push = (role, name, la, ln) => {
+    const lat = num(la), lng = num(ln);
+    if (name || (lat !== '' && lng !== '')) out.push({ role, name: name || '', lat, lng });
+  };
+  push('출발지', placeNames.start, $el['start-lat'].value, $el['start-lng'].value);
+  wpIds.forEach(id => push('경유지', wpNames[id],
+    document.getElementById(`wp-lat-${id}`).value, document.getElementById(`wp-lng-${id}`).value));
+  push('도착지', placeNames.end, $el['goal-lat'].value, $el['goal-lng'].value);
+  return out;
+}
+
+async function downloadXlsx(customName) {
+  const stops = collectStopsForSheet();
+  if (!stops.length) return;
+  let XLSX;
+  try { XLSX = await loadSheetJs(); }
+  catch { showError('엑셀 파일을 만드는 프로그램을 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.'); return; }
+  const safeName = (customName || '').replace(/[\\/:*?"<>|&]/g, '').trim() || defaultFileName();
+  const r = computeLegs();
+
+  // 지점 시트 — 「📂 엑셀로 지점 불러오기」로 그대로 다시 불러올 수 있는 모양
+  // 경로가 있으면 지점마다 고도(경로 위 가장 가까운 점)와 출발부터의 거리를 덧붙임
+  const head = ['구분', '장소명', '위도', '경도'];
+  if (r) head.push('고도(m)', '출발부터(km)');
+  const cum = [0];
+  for (let i = 1; i < routePoints.length; i++) cum.push(cum[i - 1] + haversine(routePoints[i - 1], routePoints[i]));
+  let from = 0;
+  const pointRows = stops.map(st => {
+    const row = [st.role, st.name, st.lat, st.lng];
+    if (r && st.lat !== '') {
+      let best = Infinity, bi = from;   // 앞 지점 이후에서 가장 가까운 경로 점 (원점 회귀도 순서대로)
+      for (let i = from; i < routePoints.length; i++) {
+        const d = haversine(st, routePoints[i]);
+        if (d < best) { best = d; bi = i; }
+      }
+      if (st.role === '도착지') bi = routePoints.length - 1;
+      from = bi;
+      row.push(Math.round(routePoints[bi].ele ?? 0), +(cum[bi] / 1000).toFixed(2));
+    }
+    return row;
+  });
+  const ws1 = XLSX.utils.aoa_to_sheet([head, ...pointRows]);
+  ws1['!cols'] = [{ wch: 8 }, { wch: 20 }, { wch: 12 }, { wch: 12 }, { wch: 9 }, { wch: 12 }];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws1, '지점');
+
+  // 구간 시트 — 경로 요약 + 화면의 구간별 정보 표
+  if (r) {
+    const km = m => +(m / 1000).toFixed(2);
+    const aoa = [
+      ['경로 이름', safeName],
+      ['경로 유형', PROFILE_LABELS[selectedProfile] || '경로'],
+      ['계산한 서비스', routeEngineName],
+      ['총 거리(km)', km(r.total.dist)],
+      ['예상 시간', durFmt(r.total.sec) + (routeEngineTime ? '' : ' (휴식 제외)')],
+      ['오르막 / 내리막(m)', `+${r.total.up} / -${r.total.down}`],
+      ['저장한 때', new Date().toLocaleString('ko-KR')],
+      [],
+      ['번호', '출발', '도착', '거리(km)', '오르막(m)', '내리막(m)', '예상 시간'],
+      ...r.legs.map((l, i) => [i + 1, r.stops[i].name, r.stops[i + 1].name, km(l.dist), l.up, l.down, durFmt(l.sec)]),
+      ['합계', '', '', km(r.total.dist), r.total.up, r.total.down, durFmt(r.total.sec)],
+    ];
+    if (selectedProfile === 'driving-car') aoa.splice(5, 0, ['', '시간은 실시간 교통 미반영 (막히지 않을 때 기준)']);
+    const ws2 = XLSX.utils.aoa_to_sheet(aoa);
+    ws2['!cols'] = [{ wch: 16 }, { wch: 18 }, { wch: 18 }, { wch: 10 }, { wch: 10 }, { wch: 10 }, { wch: 12 }];
+    XLSX.utils.book_append_sheet(wb, ws2, '구간');
+  }
+  XLSX.writeFile(wb, safeName + '.xlsx');
 }
 
 async function downloadExcelTemplate() {
