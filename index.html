@@ -151,6 +151,25 @@
       padding: 7px 10px; line-height: 1.6;
     }
 
+    /* ── 엑셀로 지점 불러오기 ── */
+    .excel-row { display: flex; gap: 6px; }
+    .excel-row .btn { padding: 8px; font-size: 12px; }
+    .btn-excel { flex: 1; background: #fff; border: 1px solid #86efac; color: #15803d; }
+    .btn-excel:hover { background: #f0fdf4; }
+    .excel-row .btn-template { width: auto; flex: 0 0 auto; padding: 8px 10px; }
+    #excel-status {
+      display: none; font-size: 11px; line-height: 1.55;
+      color: #166534; background: #f0fdf4; border-radius: 8px; padding: 7px 10px;
+    }
+    #excel-status.err { color: #b91c1c; background: #fef2f2; }
+
+    /* 장소명 (엑셀·검색에서 가져온 이름) */
+    .place-name {
+      font-size: 12px; font-weight: 600; color: #374151;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .place-name:empty { display: none; }
+
     /* ── 카드 공통 ── */
     .card {
       border: 1px solid #e8eaed; border-radius: 10px;
@@ -366,6 +385,7 @@
     #leg-table th { color: #9ca3af; font-weight: 500; text-align: right; padding: 3px 2px; border-bottom: 1px solid #eef0f3; }
     #leg-table th:first-child, #leg-table td:first-child { text-align: left; }
     #leg-table td { text-align: right; padding: 5px 2px; border-bottom: 1px solid #f3f4f6; white-space: nowrap; }
+    #leg-table td:first-child { white-space: normal; word-break: keep-all; overflow-wrap: anywhere; }
     #leg-table tr.total td { font-weight: 700; border-bottom: none; color: #111827; }
     #leg-table .up { color: #dc2626; } #leg-table .down { color: #2563eb; }
     .btn-share { background: #fff; border: 1px solid #c7d2fe; color: #4338ca; }
@@ -571,18 +591,28 @@
     경유지를 추가해 다양한 등산 경로를 만들 수 있어요.
   </div>
 
+  <!-- 엑셀로 지점 불러오기 -->
+  <div class="excel-row">
+    <button class="btn btn-excel" onclick="document.getElementById('excel-file-input').click()"
+      title="출발지·경유지·도착지의 장소명과 좌표가 담긴 엑셀(.xlsx, .xls) 또는 CSV 파일">📂 엑셀로 지점 불러오기</button>
+    <button class="btn btn-outline btn-template" onclick="downloadExcelTemplate()" title="예시가 들어 있는 엑셀 양식 받기">📄 양식</button>
+    <input type="file" id="excel-file-input" accept=".xlsx,.xls,.csv" style="display:none" onchange="loadExcelFile(this)">
+  </div>
+  <div id="excel-status"></div>
+
   <!-- 출발지 -->
   <div class="card">
     <div class="card-title">
       <span class="marker-label"><span class="dot dot-start"></span> 출발지</span>
       <button class="set-btn" id="btn-set-start" onclick="startPickMode('start')">🖱 지도 선택</button>
     </div>
+    <div class="place-name" id="start-name"></div>
     <div class="coord-row">
       <label>위도 (Lat)
-        <input type="number" id="start-lat" placeholder="37.5796" step="0.000001" oninput="onCoordInput()">
+        <input type="number" id="start-lat" placeholder="37.5796" step="0.000001" oninput="onCoordTyped('start')">
       </label>
       <label>경도 (Lng)
-        <input type="number" id="start-lng" placeholder="126.9770" step="0.000001" oninput="onCoordInput()">
+        <input type="number" id="start-lng" placeholder="126.9770" step="0.000001" oninput="onCoordTyped('start')">
       </label>
     </div>
   </div>
@@ -603,12 +633,13 @@
         <button class="set-btn" id="btn-set-end" onclick="startPickMode('end')">🖱 지도 선택</button>
       </div>
     </div>
+    <div class="place-name" id="goal-name"></div>
     <div class="coord-row">
       <label>위도 (Lat)
-        <input type="number" id="goal-lat" placeholder="37.5512" step="0.000001" oninput="onCoordInput()">
+        <input type="number" id="goal-lat" placeholder="37.5512" step="0.000001" oninput="onCoordTyped('end')">
       </label>
       <label>경도 (Lng)
-        <input type="number" id="goal-lng" placeholder="127.0741" step="0.000001" oninput="onCoordInput()">
+        <input type="number" id="goal-lng" placeholder="127.0741" step="0.000001" oninput="onCoordTyped('end')">
       </label>
     </div>
   </div>
@@ -981,6 +1012,7 @@ function initMap() {
     'waypoints-list','map-hint','btn-set-start','btn-set-end',
     'gpx-modal-overlay','gpx-modal-input','gpx-modal-title','gpx-modal-hint','kml-btn',   // 파일명 모달·KML 버튼
     'engine-note','gps-btn','gps-status','share-btn','leg-card','leg-table',
+    'excel-status','start-name','goal-name',
   ].forEach(id => { $el[id] = document.getElementById(id); });
 
   // API 키 복원
@@ -1092,6 +1124,7 @@ function closeContextMenu() {
 // 좌표 적용
 // ──────────────────────────────────────────
 function applyPickedCoord(type, latlng) {
+  setPlaceName(type, '');
   if (type === 'start') {
     $el['start-lat'].value = latlng.lat.toFixed(6);
     $el['start-lng'].value = latlng.lng.toFixed(6);
@@ -1122,11 +1155,54 @@ function placeEndpointMarker(type, latlng) {
     endMarker = L.marker(latlng, { icon, draggable: true }).addTo(map).bindTooltip('도착지 (끌어서 옮기기)');
     endMarker.on('dragend', e => onPinDragged('end', e.target.getLatLng()));
   }
+  refreshMarkerTooltip(type);
+}
+
+// ──────────────────────────────────────────
+// 장소명: 엑셀·산 검색에서 가져온 지점 이름
+// 지도에서 다시 찍거나, 핀을 끌거나, 좌표를 직접 고치면 기본 이름(출발지·경유지 N·도착지)으로 돌아감
+// ──────────────────────────────────────────
+const placeNames = { start: '', end: '' };
+const wpNames = {};   // 경유지 id → 장소명
+function getPlaceName(type) {
+  return type.startsWith('wp-') ? (wpNames[+type.slice(3)] || '') : (placeNames[type] || '');
+}
+function setPlaceName(type, name) {
+  name = String(name ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
+  let el;
+  if (type.startsWith('wp-')) {
+    const id = +type.slice(3);
+    if (name) wpNames[id] = name; else delete wpNames[id];
+    el = document.getElementById(`wp-name-${id}`);
+  } else {
+    placeNames[type] = name;
+    el = $el[type === 'start' ? 'start-name' : 'goal-name'];
+  }
+  if (el) el.textContent = name ? '📍 ' + name : '';
+  refreshMarkerTooltip(type);
+}
+function refreshMarkerTooltip(type) {
+  let m, label;
+  if (type === 'start')    { m = startMarker; label = '출발지'; }
+  else if (type === 'end') { m = endMarker;   label = '도착지'; }
+  else { const id = +type.slice(3); m = wpMarkers[id]; label = `경유지 ${wpIds.indexOf(id) + 1}`; }
+  if (!m) return;
+  const name = getPlaceName(type);
+  m.setTooltipContent(`${label}${name ? ' · ' + htmlEsc(name) : ''} (끌어서 옮기기)`);
+}
+function onCoordTyped(type) { setPlaceName(type, ''); onCoordInput(); }
+// 파일 기본 이름: 장소명이 있으면 「원터골-매봉-옛골」, 없으면 「등산경로_날짜」
+function defaultFileName() {
+  const label = PROFILE_LABELS[selectedProfile] || '경로';
+  const names = [placeNames.start, ...wpIds.map(id => wpNames[id]), placeNames.end].filter(Boolean);
+  const joined = names.join('-').replace(/[\\/:*?"<>|&]/g, '').replace(/\s+/g, ' ').trim();
+  return joined ? joined.slice(0, 80) : `${label}_${localDateStr()}`;
 }
 
 // 핀을 끌어서 옮기면 좌표 입력칸을 고치고, 이미 찾은 경로가 있으면 자동으로 다시 계산
 let routeFromFind = false;   // 지금 지도에 있는 경로가 '경로 찾기' 결과인지 (GPX 불러오기 경로는 제외)
 function onPinDragged(type, latlng) {
+  setPlaceName(type, '');
   if (type === 'start' || type === 'end') {
     const pre = type === 'start' ? 'start' : 'goal';
     $el[`${pre}-lat`].value = latlng.lat.toFixed(6);
@@ -1144,12 +1220,12 @@ function onPinDragged(type, latlng) {
 // 구간별 정보: 출발 → 경유지 → 도착, 구간마다 거리·오르막·내리막·예상 시간
 // ──────────────────────────────────────────
 function getRouteStops() {
-  const stops = [{ name: '출발', lat: +$el['start-lat'].value, lng: +$el['start-lng'].value }];
+  const stops = [{ name: placeNames.start || '출발', lat: +$el['start-lat'].value, lng: +$el['start-lng'].value }];
   wpIds.forEach((id, i) => {
     const la = document.getElementById(`wp-lat-${id}`).value, ln = document.getElementById(`wp-lng-${id}`).value;
-    if (la && ln) stops.push({ name: `경유 ${i + 1}`, lat: +la, lng: +ln });
+    if (la && ln) stops.push({ name: wpNames[id] || `경유 ${i + 1}`, lat: +la, lng: +ln });
   });
-  stops.push({ name: '도착', lat: +$el['goal-lat'].value, lng: +$el['goal-lng'].value });
+  stops.push({ name: placeNames.end || '도착', lat: +$el['goal-lat'].value, lng: +$el['goal-lng'].value });
   return stops;
 }
 
@@ -1194,7 +1270,7 @@ function renderLegTable() {
   const T = { dist: 0, sec: 0 };
   const rows = legs.map(l => {
     T.dist += l.dist; T.sec += l.sec;
-    return `<tr><td>${l.name}</td><td>${distFmt(l.dist)}</td><td class="up">+${Math.round(l.up * kUp)}</td>
+    return `<tr><td>${htmlEsc(l.name)}</td><td>${distFmt(l.dist)}</td><td class="up">+${Math.round(l.up * kUp)}</td>
       <td class="down">-${Math.round(l.down * kDown)}</td><td>${durFmt(l.sec)}</td></tr>`;
   });
   $el['leg-table'].innerHTML =
@@ -1210,6 +1286,7 @@ function setRoundTrip() {
   if (isNaN(lat) || isNaN(lng)) { showError('먼저 출발지를 정해 주세요.'); return; }
   hideError();
   applyPickedCoord('end', L.latLng(lat, lng));
+  setPlaceName('end', placeNames.start);
   if (!wpIds.length) {
     showHint('🔁 원점 회귀: 돌아올 경로를 정하려면 경유지를 1개 이상 추가하세요');
     setTimeout(hideHint, 4500);
@@ -1242,12 +1319,13 @@ function addWaypoint(latlng = null) {
         <button class="del-btn" onclick="removeWaypoint(${id})">✕</button>
       </div>
     </div>
+    <div class="place-name" id="wp-name-${id}"></div>
     <div class="coord-row">
       <label>위도 (Lat)
-        <input type="number" id="wp-lat-${id}" step="0.000001" placeholder="위도 입력" oninput="onCoordInput()">
+        <input type="number" id="wp-lat-${id}" step="0.000001" placeholder="위도 입력" oninput="onCoordTyped('wp-${id}')">
       </label>
       <label>경도 (Lng)
-        <input type="number" id="wp-lng-${id}" step="0.000001" placeholder="경도 입력" oninput="onCoordInput()">
+        <input type="number" id="wp-lng-${id}" step="0.000001" placeholder="경도 입력" oninput="onCoordTyped('wp-${id}')">
       </label>
     </div>`;
 
@@ -1261,6 +1339,7 @@ function addWaypoint(latlng = null) {
 function removeWaypoint(id) {
   if (wpMarkers[id]) { map.removeLayer(wpMarkers[id]); delete wpMarkers[id]; }
   document.getElementById(`wp-card-${id}`)?.remove();
+  delete wpNames[id];
   wpIds = wpIds.filter(i => i !== id);
   refreshWaypointUI(); onCoordInput();
 }
@@ -1307,6 +1386,7 @@ function placeWaypointMarker(id, latlng) {
   wpMarkers[id] = L.marker(latlng, { icon: makeCircleIcon('#f59e0b', String(num), 11), draggable: true })
     .addTo(map).bindTooltip(`경유지 ${num} (끌어서 옮기기)`);
   wpMarkers[id].on('dragend', e => onPinDragged(`wp-${id}`, e.target.getLatLng()));
+  refreshMarkerTooltip(`wp-${id}`);
 }
 
 function refreshWaypointUI() {
@@ -1326,6 +1406,7 @@ function refreshWaypointUI() {
     // 마커 아이콘(번호)만 갱신 — 마커 제거/추가 없이 setIcon으로 처리
     if (wpMarkers[id]) {
       wpMarkers[id].setIcon(makeCircleIcon('#f59e0b', String(idx + 1), 11));
+      refreshMarkerTooltip(`wp-${id}`);   // 순서가 바뀌면 툴팁 번호도 갱신
     }
   });
 }
@@ -1562,8 +1643,7 @@ function openGpxModal(format = 'gpx') {
   const ext = format === 'kml' ? 'KML' : 'GPX';
   $el['gpx-modal-title'].textContent = `${format === 'kml' ? '🌍' : '💾'} ${ext} 파일명 입력`;
   $el['gpx-modal-hint'].textContent  = `.${format} 확장자는 자동으로 붙습니다. 비워두면 기본 이름으로 저장됩니다.`;
-  const label = PROFILE_LABELS[selectedProfile] || '경로';
-  $el['gpx-modal-input'].value = `${label}_${localDateStr()}`;
+  $el['gpx-modal-input'].value = defaultFileName();
   $el['gpx-modal-overlay'].classList.add('open');
   $el['gpx-modal-input'].select();
   $el['gpx-modal-input'].focus();
@@ -1587,7 +1667,7 @@ function downloadGpx(customName) {
   const now   = new Date().toISOString().replace(/\.\d+Z$/, 'Z');  // GPX <time> 용 UTC 타임스탬프
 
   // 파일명 처리: OS·XML 금지 특수문자 제거(&포함), 비어있으면 기본값
-  const safeName = (customName || '').replace(/[\\/:*?"<>|&]/g, '').trim() || `${label}_${localDateStr()}`;
+  const safeName = (customName || '').replace(/[\\/:*?"<>|&]/g, '').trim() || defaultFileName();
   // XML 요소 내에 삽입할 안전한 이름 (추가 이스케이프)
   const xmlName  = htmlEsc(safeName);
 
@@ -1595,7 +1675,7 @@ function downloadGpx(customName) {
     const lat = document.getElementById(`wp-lat-${id}`).value;
     const lng = document.getElementById(`wp-lng-${id}`).value;
     if (!lat || !lng) return '';
-    return `  <wpt lat="${(+lat).toFixed(7)}" lon="${(+lng).toFixed(7)}">\n    <name>경유지 ${idx+1}</name>\n  </wpt>`;
+    return `  <wpt lat="${(+lat).toFixed(7)}" lon="${(+lng).toFixed(7)}">\n    <name>${htmlEsc(wpNames[id] || `경유지 ${idx+1}`)}</name>\n  </wpt>`;
   }).filter(Boolean).join('\n');
 
   const trkpts = routePoints.map(p =>
@@ -1612,10 +1692,10 @@ function downloadGpx(customName) {
     <time>${now}</time>
   </metadata>
   <wpt lat="${routePoints[0].lat.toFixed(7)}" lon="${routePoints[0].lng.toFixed(7)}">
-    <name>출발지</name>
+    <name>${htmlEsc(placeNames.start || '출발지')}</name>
   </wpt>
 ${wptTags ? wptTags + '\n' : ''}  <wpt lat="${routePoints.at(-1).lat.toFixed(7)}" lon="${routePoints.at(-1).lng.toFixed(7)}">
-    <name>도착지</name>
+    <name>${htmlEsc(placeNames.end || '도착지')}</name>
   </wpt>
   <trk>
     <name>${xmlName}</name>
@@ -1645,20 +1725,20 @@ function saveTextFile(text, mimeType, fileName) {
 function downloadKml(customName) {
   if (!routePoints.length) return;
   const label    = PROFILE_LABELS[selectedProfile] || '경로';
-  const safeName = (customName || '').replace(/[\\/:*?"<>|&]/g, '').trim() || `${label}_${localDateStr()}`;
+  const safeName = (customName || '').replace(/[\\/:*?"<>|&]/g, '').trim() || defaultFileName();
   const xmlName  = htmlEsc(safeName);
 
   // KML 좌표 순서는 경도,위도,고도
   const coords = routePoints.map(p => `${p.lng.toFixed(7)},${p.lat.toFixed(7)},${p.ele.toFixed(1)}`).join(' ');
 
   // 출발·경유·도착 지점
-  const pts = [{ name: '출발지', style: 'start', lat: routePoints[0].lat, lng: routePoints[0].lng }];
+  const pts = [{ name: placeNames.start || '출발지', style: 'start', lat: routePoints[0].lat, lng: routePoints[0].lng }];
   wpIds.forEach((id, idx) => {
     const lat = parseFloat(document.getElementById(`wp-lat-${id}`).value);
     const lng = parseFloat(document.getElementById(`wp-lng-${id}`).value);
-    if (!isNaN(lat) && !isNaN(lng)) pts.push({ name: `경유지 ${idx + 1}`, style: 'wp', lat, lng });
+    if (!isNaN(lat) && !isNaN(lng)) pts.push({ name: wpNames[id] || `경유지 ${idx + 1}`, style: 'wp', lat, lng });
   });
-  pts.push({ name: '도착지', style: 'end', lat: routePoints.at(-1).lat, lng: routePoints.at(-1).lng });
+  pts.push({ name: placeNames.end || '도착지', style: 'end', lat: routePoints.at(-1).lat, lng: routePoints.at(-1).lng });
 
   const placemarks = pts.map(p => `    <Placemark>
       <name>${htmlEsc(p.name)}</name>
@@ -1711,6 +1791,8 @@ function resetAll() {
   if (viewMarker)       { map.removeLayer(viewMarker);       viewMarker       = null; }
   if (hoverRouteMarker) { map.removeLayer(hoverRouteMarker); hoverRouteMarker = null; }
   [...wpIds].forEach(id => removeWaypoint(id));
+  setPlaceName('start', ''); setPlaceName('end', '');
+  showExcelStatus('');
   routePoints = [];
   routeFromFind = false;
   $el['engine-note'].style.display = 'none';
@@ -1978,6 +2060,7 @@ function setFromSearch(type, lat, lng, name) {
   } else {
     addWaypoint(latlng);
   }
+  setPlaceName(type === 'start' || type === 'end' ? type : `wp-${wpIds.at(-1)}`, name);
   if (viewMarker) { map.removeLayer(viewMarker); viewMarker = null; }
   map.setView(latlng, 13, { animate: true });
   onCoordInput();
@@ -2363,6 +2446,249 @@ function loadSharedRoute() {
   // 주소창에서 공유 정보를 지움 (초기화 후 새로고침해도 공유 경로가 다시 뜨지 않게)
   history.replaceState(null, '', location.pathname);
   findRoute();
+}
+
+// ──────────────────────────────────────────
+// 엑셀로 지점 불러오기 · 양식 받기
+// 엑셀을 읽는 SheetJS는 버튼을 처음 누를 때만 불러옴 (평소 페이지 로딩에는 영향 없음)
+// 파일은 브라우저 안에서만 읽고 어디로도 보내지 않음
+// ──────────────────────────────────────────
+const SHEETJS_URL = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';
+const EXCEL_MAX_STOPS = 50;
+let sheetJsPromise = null;
+function loadSheetJs() {
+  if (window.XLSX) return Promise.resolve(window.XLSX);
+  if (!sheetJsPromise) sheetJsPromise = new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = SHEETJS_URL;
+    s.onload  = () => window.XLSX ? resolve(window.XLSX) : reject(new Error('XLSX 없음'));
+    s.onerror = () => { sheetJsPromise = null; s.remove(); reject(new Error('불러오기 실패')); };
+    document.head.appendChild(s);
+  });
+  return sheetJsPromise;
+}
+
+function showExcelStatus(msg, isError = false) {
+  const el = $el['excel-status'];
+  el.textContent = msg;
+  el.classList.toggle('err', isError);
+  el.style.display = msg ? 'block' : 'none';
+}
+
+// 사용자에게 그대로 보여 줄 오류
+class SheetError extends Error {}
+
+// 열 제목 → 항목. 「위도 (Lat)」처럼 뒤에 덧붙인 글자는 앞부분으로 알아봄
+const EXCEL_HEADERS = {
+  both: ['좌표', '위경도', '위도경도', '위도,경도', 'coordinates', 'coordinate', 'coords', 'coord', 'latlng', 'latlon', 'latlong'],
+  type: ['구분', '종류', '유형', '타입', '지점구분', '역할', 'type', 'kind', 'role'],
+  name: ['장소명', '장소', '이름', '지점명', '지명', '명칭', '지점', 'name', 'place', 'title'],
+  lat:  ['위도', 'latitude', 'lat', 'y'],
+  lng:  ['경도', 'longitude', 'lng', 'lon', 'long', 'x'],
+};
+const normText = v => String(v ?? '').toLowerCase().replace(/[\s()（）\[\]_\-.:·*]/g, '');
+function headerField(cell) {
+  const h = normText(cell);
+  if (!h) return null;
+  if (EXCEL_HEADERS.both.includes(h)) return 'both';
+  for (const f of ['type', 'name', 'lat', 'lng']) {
+    if (EXCEL_HEADERS[f].some(k => h === k || (k.length >= 2 && h.startsWith(k)))) return f;
+  }
+  return null;
+}
+function findHeaderRow(rows) {
+  for (let r = 0; r < Math.min(rows.length, 20); r++) {
+    const cols = {};
+    rows[r].forEach((cell, c) => { const f = headerField(cell); if (f && cols[f] === undefined) cols[f] = c; });
+    if ((cols.lat !== undefined && cols.lng !== undefined) || cols.both !== undefined) return { row: r, cols };
+  }
+  return null;
+}
+
+// 37.4447 · "37.4447" · 37°26'41"N · 37도 26분 41초 → 숫자 (못 읽으면 NaN)
+function parseCoordValue(v) {
+  if (typeof v === 'number') return v;
+  const t = String(v ?? '').trim().replace(/[′’‘`]/g, "'").replace(/[″”“]|''/g, '"');
+  if (!t) return NaN;
+  let m = t.match(/^([NSEWnsew북남동서]?)\s*([+-]?\d+(?:\.\d+)?)\s*([NSEWnsew북남동서]?)$/);
+  if (m) {
+    const n = parseFloat(m[2]), h = m[1] || m[3];
+    return /[SWsw남서]/.test(h) ? -Math.abs(n) : n;
+  }
+  m = t.match(/^([NSEWnsew북남동서]?)\s*(\d+(?:\.\d+)?)\s*[°도]\s*(?:(\d+(?:\.\d+)?)\s*['분]\s*)?(?:(\d+(?:\.\d+)?)\s*["초]\s*)?([NSEWnsew북남동서]?)$/);
+  if (m) {
+    const n = +m[2] + (+m[3] || 0) / 60 + (+m[4] || 0) / 3600, h = m[1] || m[5];
+    return /[SWsw남서]/.test(h) ? -n : n;
+  }
+  return NaN;
+}
+// 한 칸에 「37.4447, 127.0577」처럼 적은 좌표
+function parseCoordPair(v) {
+  const t = String(v ?? '').trim();
+  let parts = t.split(/\s*[,/;]\s*/);
+  if (parts.length !== 2) parts = t.split(/\s+/);
+  return parts.length === 2 ? parts.map(parseCoordValue) : [NaN, NaN];
+}
+
+function stopRole(v) {
+  const s = normText(v);
+  if (!s) return '';
+  if (/^(출발|시작|기점|start|begin|from|s$)/.test(s)) return 'start';
+  if (/^(도착|종점|종료|끝|end|goal|finish|to$|e$)/.test(s)) return 'end';
+  if (/^(경유|중간|via|waypoint|wp|w$)/.test(s)) return 'wp';
+  return 'unknown';
+}
+
+const inKorea = (la, ln) => la >= 32 && la <= 39.6 && ln >= 123 && ln <= 132.5;
+
+// 통합 문서에서 [{role, name, lat, lng}] (출발 → 경유… → 도착 순서) 와 안내 정보를 뽑음
+function parseStopsFromWorkbook(XLSX, wb) {
+  let ws = null, rows = null, head = null;
+  for (const sn of wb.SheetNames) {
+    const cand = wb.Sheets[sn];
+    const r = XLSX.utils.sheet_to_json(cand, { header: 1, defval: '', blankrows: true, raw: true });
+    const h = findHeaderRow(r);
+    if (h) { ws = cand; rows = r; head = h; break; }
+  }
+  if (!head) throw new SheetError('위도·경도 열을 찾지 못했습니다. 첫 줄에 「구분 · 장소명 · 위도 · 경도」 제목을 적어 주세요. (📄 양식 참고)');
+
+  const r0 = ws['!ref'] ? XLSX.utils.decode_range(ws['!ref']).s.r : 0;   // 시트가 1행이 아닌 곳에서 시작할 때
+  const rowNo = i => r0 + i + 1;
+  const { cols } = head;
+  const errors = [];
+  const items = [];
+  let swapped = 0;
+
+  for (let i = head.row + 1; i < rows.length; i++) {
+    const row = rows[i];
+    const get = c => (c === undefined ? '' : row[c]);
+    const name = String(get(cols.name) ?? '').trim();
+    let lat, lng;
+    if (cols.lat !== undefined && cols.lng !== undefined) {
+      if (String(get(cols.lat)).trim() === '' && String(get(cols.lng)).trim() === '') {
+        if (!name && String(get(cols.type)).trim() === '') continue;     // 빈 줄
+        errors.push(`${rowNo(i)}번째 줄${name ? `(${name})` : ''}: 위도·경도가 비어 있습니다`);
+        continue;
+      }
+      lat = parseCoordValue(get(cols.lat)); lng = parseCoordValue(get(cols.lng));
+    } else {
+      if (String(get(cols.both)).trim() === '') {
+        if (!name && String(get(cols.type)).trim() === '') continue;
+        errors.push(`${rowNo(i)}번째 줄${name ? `(${name})` : ''}: 좌표가 비어 있습니다`);
+        continue;
+      }
+      [lat, lng] = parseCoordPair(get(cols.both));
+    }
+    if (!isFinite(lat) || !isFinite(lng)) {
+      errors.push(`${rowNo(i)}번째 줄${name ? `(${name})` : ''}: 좌표를 숫자로 읽을 수 없습니다`);
+      continue;
+    }
+    // 위도·경도를 바꿔 적은 경우 바로잡기 (한국 범위 기준, 또는 위도가 90을 넘을 때)
+    if ((!inKorea(lat, lng) && inKorea(lng, lat)) || (Math.abs(lat) > 90 && Math.abs(lng) <= 90)) {
+      [lat, lng] = [lng, lat]; swapped++;
+    }
+    if (Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+      errors.push(`${rowNo(i)}번째 줄${name ? `(${name})` : ''}: 좌표 범위를 벗어났습니다`);
+      continue;
+    }
+    const role = stopRole(get(cols.type));
+    if (role === 'unknown') {
+      errors.push(`${rowNo(i)}번째 줄: 구분 「${String(get(cols.type)).trim()}」을(를) 알 수 없습니다 (출발지·경유지·도착지 중 하나)`);
+      continue;
+    }
+    items.push({ role, name, lat, lng, row: rowNo(i) });
+  }
+  if (errors.length) {
+    const more = errors.length > 3 ? ` 외 ${errors.length - 3}건` : '';
+    throw new SheetError(errors.slice(0, 3).join(' / ') + more);
+  }
+
+  const starts = items.filter(it => it.role === 'start');
+  const ends   = items.filter(it => it.role === 'end');
+  if (starts.length > 1) throw new SheetError(`출발지가 ${starts.length}개 있습니다 (${starts.map(s => s.row).join(', ')}번째 줄). 하나만 남겨 주세요.`);
+  if (ends.length > 1)   throw new SheetError(`도착지가 ${ends.length}개 있습니다 (${ends.map(s => s.row).join(', ')}번째 줄). 하나만 남겨 주세요.`);
+  const unlabeled = items.filter(it => it.role === '');
+  const start = starts[0] || unlabeled[0];
+  const end   = ends[0]   || [...unlabeled].reverse().find(it => it !== start);
+  if (!start || !end) throw new SheetError(`지점이 ${items.length}개뿐입니다. 출발지와 도착지를 포함해 2개 이상 적어 주세요.`);
+  const wps = items.filter(it => it !== start && it !== end);
+  const stops = [start, ...wps, end];
+  if (stops.length > EXCEL_MAX_STOPS) throw new SheetError(`지점이 ${stops.length}개입니다. 경로 계산은 ${EXCEL_MAX_STOPS}개까지 됩니다.`);
+  return { stops, swapped };
+}
+
+// 엑셀이 「CSV UTF-8」이 아닌 보통 CSV(한글 윈도우 = EUC-KR)로 저장한 경우도 읽음
+function decodeCsv(buf) {
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); }
+  catch { return new TextDecoder('euc-kr').decode(buf); }
+}
+
+async function loadExcelFile(input) {
+  const file = input.files[0];
+  input.value = '';   // 같은 파일을 고쳐서 다시 고를 수 있게
+  if (!file) return;
+  showExcelStatus('⏳ 파일을 읽는 중…');
+  let XLSX;
+  try { XLSX = await loadSheetJs(); }
+  catch { showExcelStatus('⚠️ 엑셀을 읽는 프로그램을 불러오지 못했습니다. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.', true); return; }
+  try {
+    const buf = await file.arrayBuffer();
+    const wb = /\.csv$/i.test(file.name) || file.type === 'text/csv'
+      ? XLSX.read(decodeCsv(buf), { type: 'string', raw: true })
+      : XLSX.read(buf);
+    const { stops, swapped } = parseStopsFromWorkbook(XLSX, wb);
+    applyExcelStops(stops);
+    const nWp = stops.length - 2;
+    showExcelStatus(`✅ 「${file.name}」에서 지점 ${stops.length}개를 불러왔습니다 (출발 1 · 경유 ${nWp} · 도착 1).`
+      + (swapped ? ` 위도·경도가 바뀐 ${swapped}줄은 바로잡았습니다.` : '')
+      + ' 경로 유형을 고르고 「경로 찾기」를 누르세요.');
+  } catch (e) {
+    showExcelStatus('⚠️ ' + (e instanceof SheetError ? e.message
+      : '파일을 읽지 못했습니다. 엑셀(.xlsx, .xls) 또는 CSV 파일인지 확인해 주세요.'), true);
+  }
+}
+
+function applyExcelStops(stops) {
+  resetAll();
+  const start = stops[0], end = stops.at(-1);
+  applyPickedCoord('start', L.latLng(start.lat, start.lng));
+  setPlaceName('start', start.name);
+  stops.slice(1, -1).forEach(w => {
+    addWaypoint(L.latLng(w.lat, w.lng));
+    setPlaceName(`wp-${wpIds.at(-1)}`, w.name);
+  });
+  applyPickedCoord('end', L.latLng(end.lat, end.lng));
+  setPlaceName('end', end.name);
+  map.fitBounds(L.latLngBounds(stops.map(p => [p.lat, p.lng])), { ...routeFitOptions(), maxZoom: 16 });
+}
+
+async function downloadExcelTemplate() {
+  let XLSX;
+  try { XLSX = await loadSheetJs(); }
+  catch { showExcelStatus('⚠️ 양식을 만드는 프로그램을 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.', true); return; }
+  const ws = XLSX.utils.aoa_to_sheet([
+    ['구분', '장소명', '위도', '경도'],
+    ['출발지', '원터골 입구', 37.44470, 127.05768],
+    ['경유지', '매봉', 37.42802, 127.04364],
+    ['경유지', '이수봉', 37.41365, 127.04668],
+    ['도착지', '옛골', 37.43073, 127.07073],
+  ]);
+  ws['!cols'] = [{ wch: 8 }, { wch: 18 }, { wch: 12 }, { wch: 12 }];
+  const help = XLSX.utils.aoa_to_sheet([
+    ['GPX 경로 만들기 도우미 — 지점 양식 사용법'],
+    [''],
+    ['• 「지점」 시트에 한 줄에 지점 하나씩, 지나가는 순서대로 적으세요. (예시 줄은 지우고 바꿔 쓰세요)'],
+    ['• 구분: 출발지 · 경유지 · 도착지. 비워 두면 첫 줄이 출발지, 마지막 줄이 도착지가 됩니다.'],
+    ['• 장소명: 지도 핀, 구간별 정보 표, GPX·KML 파일의 지점 이름으로 쓰입니다.'],
+    ['• 위도·경도: 37.44470 처럼 소수점 숫자로 적으세요. 37°26\'41"N 형식도 읽습니다.'],
+    [`• 지점은 출발·도착 포함 ${EXCEL_MAX_STOPS}개까지 넣을 수 있습니다.`],
+    ['• 좌표 얻는 법: 이 앱에서 지도를 우클릭(휴대폰은 길게 누르기)하거나 산·지역 검색으로 지점을 정하면 입력칸에 위도·경도가 나옵니다.'],
+  ]);
+  help['!cols'] = [{ wch: 100 }];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, '지점');
+  XLSX.utils.book_append_sheet(wb, help, '사용법');
+  XLSX.writeFile(wb, 'GPX_지점_양식.xlsx');
 }
 
 // ──────────────────────────────────────────
