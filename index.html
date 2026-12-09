@@ -35,22 +35,6 @@
     .app-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; }
     .app-header-text h1 { font-size: 15px; font-weight: 700; color: #1a1a2e; }
     .app-header-text p  { font-size: 11px; color: #999; margin-top: 2px; }
-    #copy-source-btn {
-      flex-shrink: 0; margin-top: 2px;
-      background: none; border: 1px solid #e8eaed; border-radius: 7px;
-      padding: 4px 7px; cursor: pointer; font-size: 14px; line-height: 1;
-      color: #888; transition: all .15s;
-      position: relative;
-    }
-    #copy-source-btn:hover { background: #f0f7ff; border-color: #93c5fd; color: #2563eb; }
-    #copy-source-btn.copied { background: #f0fdf4; border-color: #86efac; color: #16a34a; }
-    #copy-source-btn .copy-tooltip {
-      display: none; position: absolute; top: calc(100% + 6px); right: 0;
-      background: rgba(20,20,20,.82); color: #fff;
-      font-size: 10px; white-space: nowrap; padding: 3px 8px;
-      border-radius: 6px; pointer-events: none;
-    }
-    #copy-source-btn.copied .copy-tooltip { display: block; }
 
     /* ── API 키 ── */
     .api-section {
@@ -436,10 +420,6 @@
       <h1>🗺️ GPX 경로 만들기 도우미 <span style="font-size:10px;font-weight:400;color:#bbb;">(저작권: 이강헌)</span></h1>
       <p>OpenStreetMap · OpenRouteService · 완전 무료</p>
     </div>
-    <button id="copy-source-btn" title="index.html 소스 복사" onclick="copySourceCode()">
-      📋
-      <span class="copy-tooltip">복사됨!</span>
-    </button>
   </div>
 
   <!-- API 키 -->
@@ -663,10 +643,6 @@ const localDateStr = () => new Date().toLocaleDateString('sv'); // 'sv' 로케�
 // ── 캐시된 DOM 요소 (initMap 에서 일괄 설정) ──
 const $el = {};
 
-// 페이지 로드 직후(지도·경유지 등이 그려지기 전)의 깨끗한 HTML — 소스 복사 버튼에서 사용
-// 실행 중 화면(document.outerHTML)을 복사하면 지도·경유지 상태가 소스에 섞여 버그가 생김
-const PRISTINE_HTML = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
-
 // ──────────────────────────────────────────
 // 공용 유틸 함수
 // ──────────────────────────────────────────
@@ -715,31 +691,6 @@ function updateInfoBar({ dist, durText, ascent, descent }) {
 
 function getApiKey() { return $el['api-key-input'].value.trim(); }
 function saveApiKey() { localStorage.setItem('ors_api_key', getApiKey()); onCoordInput(); }
-
-// ──────────────────────────────────────────
-// 소스 코드 클립보드 복사
-// ──────────────────────────────────────────
-async function copySourceCode() {
-  const btn = document.getElementById('copy-source-btn');
-  // 로드 직후 캡처한 HTML 사용 — 실행 상태·API 키가 포함되지 않음
-  const html = PRISTINE_HTML;
-
-  try {
-    await navigator.clipboard.writeText(html);
-  } catch {
-    // Clipboard API 실패 시 execCommand 폴백
-    const ta = Object.assign(document.createElement('textarea'), {
-      value: html,
-      style: 'position:fixed;opacity:0',
-    });
-    document.body.appendChild(ta);
-    ta.select();
-    document.execCommand('copy');
-    document.body.removeChild(ta);
-  }
-  btn.classList.add('copied');
-  setTimeout(() => btn.classList.remove('copied'), 2000);
-}
 
 // ──────────────────────────────────────────
 // 지도 초기화
