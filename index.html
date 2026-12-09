@@ -442,6 +442,24 @@
     #leg-table td:first-child { white-space: normal; word-break: keep-all; overflow-wrap: anywhere; }
     #leg-table tr.total td { font-weight: 700; border-bottom: none; color: #111827; }
     #leg-table .up { color: #dc2626; } #leg-table .down { color: #2563eb; }
+
+    /* 🔀 다른 경로 후보 */
+    .btn-alt { background: #fff; border: 1px solid #93c5fd; color: #1d4ed8; }
+    .btn-alt:hover:not(:disabled) { background: #eff6ff; }
+    #alt-list { display: flex; flex-direction: column; gap: 6px; }
+    .alt-row {
+      display: flex; align-items: center; gap: 9px; width: 100%;
+      padding: 7px 9px; border: 1px solid #e5e7eb; border-radius: 8px;
+      background: #fff; cursor: pointer; font-size: 12px; text-align: left; font-family: inherit;
+    }
+    .alt-row:hover    { background: #f8fafc; }
+    .alt-row.selected { border-color: #3b82f6; background: #eff6ff; }
+    .alt-swatch { width: 16px; height: 5px; border-radius: 3px; flex: none; }
+    .alt-main   { flex: 1; min-width: 0; }
+    .alt-name   { font-weight: 700; color: #111827; }
+    .alt-tag    { display: inline-block; margin-left: 5px; padding: 0 6px; border-radius: 6px; background: #ecfdf5; color: #047857; font-size: 10px; font-weight: 600; }
+    .alt-stats  { display: block; color: #4b5563; font-size: 11px; margin-top: 1px; }
+    #alt-note   { font-size: 11px; color: #6b7280; margin-top: 7px; line-height: 1.5; }
     .btn-share { background: #fff; border: 1px solid #c7d2fe; color: #4338ca; }
     .btn-xlsx  { background: #fff; border: 1px solid #86efac; color: #15803d; }
     .btn-share:hover:not(:disabled) { background: #eef2ff; }
@@ -738,6 +756,14 @@
   </button>
   <div id="engine-note"></div>
 
+  <!-- 다른 경로 후보 -->
+  <button class="btn btn-alt" id="alt-btn" onclick="findAlternatives()" disabled title="같은 출발·경유·도착지로 다른 길 후보를 최대 4개까지 찾아 지도에 함께 보여 줍니다">🔀 다른 경로 후보 찾기</button>
+  <div class="card" id="alt-card" style="display:none">
+    <div class="card-title"><span class="marker-label">🔀 경로 후보</span></div>
+    <div id="alt-list"></div>
+    <div id="alt-note"></div>
+  </div>
+
   <!-- 구간별 정보 (경유지가 있을 때) -->
   <div class="card" id="leg-card" style="display:none">
     <div class="card-title"><span class="marker-label">📊 구간별 정보</span></div>
@@ -899,6 +925,8 @@
 let map, startMarker, endMarker, routeLayer, viewMarker, hoverRouteMarker;
 let pickMode        = null;
 let routePoints     = [];
+// 🔀 경로 후보: 후보 목록, 고르지 않은 후보 선(점선), 후보를 찾은 지점들, 고른 후보 번호, 계산 정보
+let altCands = [], altLayers = [], altKey = '', altSel = 0, altInfo = null;
 let selectedProfile = 'foot-hiking';
 
 // 경유지
@@ -1135,6 +1163,7 @@ function initMap() {
     'waypoints-list','map-hint','btn-set-start','btn-set-end',
     'gpx-modal-overlay','gpx-modal-input','gpx-modal-title','gpx-modal-hint',   // 파일명 모달
     'engine-note','gps-btn','gps-status','share-btn','leg-card','leg-table','xlsx-btn',
+    'alt-btn','alt-card','alt-list','alt-note',   // 🔀 경로 후보
     'excel-status','start-name','goal-name','excel-load-btn',
   ].forEach(id => { $el[id] = document.getElementById(id); });
 
@@ -1633,6 +1662,8 @@ function onCoordInput() {
     return !!lat === !!lng; // 둘 다 입력됐거나 둘 다 비어 있으면 유효
   });
   $el['find-btn'].disabled = !(hasEndpoints && wpOk);   // 키가 없어도 BRouter로 찾을 수 있음
+  $el['alt-btn'].disabled  = $el['find-btn'].disabled;
+  if (altCands.length && stopsKey(getRouteStops()) !== altKey) clearAlts();   // 지점이 바뀌면 옛 후보는 지움
   $el['share-btn'].disabled = !(hasEndpoints && wpOk);
   $el['xlsx-btn'].disabled = !collectStopsForSheet().length;
   if (routeFromFind) renderLegTable();   // 지점이 바뀌면 옛 경로의 구간표는 숨김 (다시 찾으면 나타남)
@@ -1646,6 +1677,7 @@ async function findRoute() {
   if (findBusy) return;
   findBusy = true;
   hideError(); setLoading(true);
+  clearAlts();
   routePoints = [];
   setDownloadEnabled(false);
   $el['route-overlay'].style.display = 'none';
@@ -1692,12 +1724,12 @@ async function findRoute() {
   }
 }
 
-async function fetchOrsRoute(coords, apiKey, profile = selectedProfile) {
+async function fetchOrsRoute(coords, apiKey, profile = selectedProfile, extra = {}) {
   const orsProfile = ORS_PROFILES[profile] || profile;
   const resp = await fetch(`${ORS_BASE}/${orsProfile}/geojson`, {
     method: 'POST',
     headers: { 'Authorization': apiKey, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ coordinates: coords, elevation: true, instructions: false }),
+    body: JSON.stringify({ coordinates: coords, elevation: true, instructions: false, ...extra }),
   });
   if (!resp.ok) {
     const err = await resp.json().catch(() => ({}));
@@ -1719,10 +1751,10 @@ function orsErrorText(msg) {
 }
 
 /** BRouter 경로 요청 → ORS와 같은 모양(GeoJSON + summary/ascent/descent)으로 변환 */
-async function fetchBrouterRoute(coords, profile = selectedProfile) {
+async function fetchBrouterRoute(coords, profile = selectedProfile, altIdx = 0) {
   const lonlats = coords.map(([lng, lat]) => `${lng.toFixed(6)},${lat.toFixed(6)}`).join('|');
   const brProfile = BROUTER_PROFILES[profile] || 'hiking-mountain';
-  const url = `${BROUTER_BASE}?lonlats=${lonlats}&profile=${brProfile}&alternativeidx=0&format=geojson`;
+  const url = `${BROUTER_BASE}?lonlats=${lonlats}&profile=${brProfile}&alternativeidx=${altIdx}&format=geojson`;
   let resp;
   try { resp = await fetch(url); }
   catch { throw new Error('BRouter 서버에 연결하지 못했습니다. 잠시 후 다시 시도해 보세요.'); }
@@ -1750,6 +1782,170 @@ async function fetchBrouterRoute(coords, profile = selectedProfile) {
 }
 
 // ──────────────────────────────────────────
+// 🔀 다른 경로 후보 — 같은 지점으로 다른 길을 여러 개 찾아 비교·선택
+//   · 키가 있고 경유지가 없으면 OpenRouteService (최대 3개, 100 km 이하)
+//   · 경유지가 있거나(ORS는 경유지가 있으면 후보 기능을 막음) 키가 없거나 실패하면 BRouter (최대 4개)
+// ──────────────────────────────────────────
+const ALT_COLORS = ['#3b82f6', '#f97316', '#10b981', '#a855f7'];
+
+function clearAlts() {
+  altLayers.forEach(l => map.removeLayer(l));
+  altLayers = []; altCands = []; altKey = ''; altInfo = null;
+  if ($el['alt-card']) $el['alt-card'].style.display = 'none';
+  if (routeFromFind && routeLayer?.setStyle) routeLayer.setStyle({ color: '#3b82f6' });   // 남은 경로는 원래 파란색으로
+}
+
+// 경로 a의 점 가운데 경로 b에서 25 m 안에 있는 비율 (a를 약 120개 점으로 줄여 검사)
+function routeOverlap(a, b) {
+  const pa = a.geometry.coordinates, pb = b.geometry.coordinates;
+  const kx = Math.cos(pa[0][1] * Math.PI / 180) * 111320, ky = 111320;
+  const step = Math.max(1, Math.floor(pa.length / 120));
+  let total = 0, near = 0;
+  for (let i = 0; i < pa.length; i += step) {
+    total++;
+    const px = pa[i][0] * kx, py = pa[i][1] * ky;
+    for (let j = 1; j < pb.length; j++) {
+      const ax = pb[j-1][0] * kx, ay = pb[j-1][1] * ky, bx = pb[j][0] * kx, by = pb[j][1] * ky;
+      const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
+      const t = len2 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2)) : 0;
+      const ex = ax + t * dx - px, ey = ay + t * dy - py;
+      if (ex * ex + ey * ey <= 625) { near++; break; }
+    }
+  }
+  return total ? near / total : 0;
+}
+// 거의 같은 길(서로 95% 이상 겹침)이면 같은 후보로 봄
+const sameRoute = (a, b) => routeOverlap(a, b) >= 0.95 && routeOverlap(b, a) >= 0.95;
+
+// 경로 유형별 예상 시간(초) — 자전거·자동차는 엔진 시간, 걷기·등산·러닝은 오르막을 반영해 직접 계산
+function routeSeconds(points, summary, profile) {
+  if (profile.startsWith('cycling') || profile === 'driving-car') return summary?.duration ?? 0;
+  return profile === 'running' ? estimateRunSeconds(points) : estimateHikeSeconds(points);
+}
+
+async function findAlternatives() {
+  if (findBusy) return;
+  findBusy = true;
+  hideError();
+  clearAlts();
+  $el['find-btn'].disabled = $el['alt-btn'].disabled = true;
+  const label = t => { $el['alt-btn'].textContent = t; };
+  label('⏳ 경로 후보 찾는 중…');
+
+  const apiKey = getApiKey();
+  const stops  = getRouteStops();
+  const coords = stops.map(s => [s.lng, s.lat]);
+  const req    = { profile: selectedProfile, key: stopsKey(stops) };   // 계산 중에 바꿔도 요청 때 기준
+  let engine = 'brouter', orsFailReason = null, feats = [];
+  try {
+    if (apiKey && coords.length === 2) {
+      try {
+        const data = await fetchOrsRoute(coords, apiKey, req.profile,
+          { alternative_routes: { target_count: 3, share_factor: 0.6, weight_factor: 1.6 } });
+        feats = data.features || [];
+        engine = 'ors';
+      } catch (e) { orsFailReason = orsErrorText(e.message); }
+    }
+    if (!feats.length) {
+      for (let i = 0; i < 4; i++) {   // BRouter는 후보를 하나씩 받음 (서버에 부담을 주지 않게 차례로)
+        label(`⏳ 경로 후보 찾는 중… (${i + 1}/4)`);
+        try { feats.push((await fetchBrouterRoute(coords, req.profile, i)).features[0]); }
+        catch (e) { if (i === 0) throw e; }   // 첫 경로가 안 되면 오류, 나머지 후보는 없으면 건너뜀
+      }
+    }
+    const uniq = [];
+    for (const f of feats) {
+      if (f?.geometry?.coordinates?.length > 1 && !uniq.some(u => sameRoute(u, f))) uniq.push(f);
+    }
+    if (!uniq.length) throw new Error('경로 데이터가 없습니다.');
+
+    altCands = uniq.map((f, i) => {
+      const pts = f.geometry.coordinates.map(c => ({ lat: c[1], lng: c[0], ele: c[2] ?? 0 }));
+      const sm  = f.properties?.summary ?? {};
+      return { feature: f, color: ALT_COLORS[i], dist: sm.distance ?? 0, ascent: f.properties?.ascent ?? 0,
+               sec: routeSeconds(pts, sm, req.profile) };
+    });
+    altKey  = req.key;
+    altInfo = { engine, orsFailReason, req, hasKey: !!apiKey };
+    selectAlt(0);
+
+    // 후보가 모두 보이게
+    const b = L.latLngBounds([]);
+    altCands.forEach(c => c.feature.geometry.coordinates.forEach(p => b.extend([p[1], p[0]])));
+    map.fitBounds(b, routeFitOptions());
+    showHint(altCands.length > 1 ? `경로 후보 ${altCands.length}개 · 점선이나 목록을 눌러 고르세요`
+                                 : '다른 길 후보를 찾지 못했습니다');
+    setTimeout(hideHint, 4000);
+  } catch (e) {
+    let msg = e.message;
+    if (orsFailReason) msg = `OpenRouteService: ${orsFailReason} / BRouter: ${msg}`;
+    showError(msg);
+    if (isPhone()) { showHint('⚠️ 경로 후보를 찾지 못했습니다. 메뉴에서 내용을 확인하세요.'); setTimeout(hideHint, 4000); }
+  } finally {
+    label('🔀 다른 경로 후보 찾기');
+    findBusy = false;
+    onCoordInput();
+  }
+}
+
+// i번째 후보를 지금 경로로 (GPX·엑셀·구글 어스·구간표 모두 이 경로 기준)
+function selectAlt(i) {
+  const c = altCands[i];
+  if (!c || !altInfo) return;
+  altSel = i;
+  altLayers.forEach(l => map.removeLayer(l));
+  altLayers = [];
+  altCands.forEach((o, j) => {
+    if (j === i) return;
+    const line = L.polyline(o.feature.geometry.coordinates.map(p => [p[1], p[0]]),
+      { color: o.color, weight: 6, opacity: 0.55, dashArray: '10 8' })
+      .addTo(map)
+      .bindTooltip(`후보 ${j + 1} · ${distFmt(o.dist)} — 누르면 이 경로로`, { sticky: true });
+    line.on('click', e => {
+      if (pickMode || ctxMenu) return;   // 지도에서 위치 고르는 중이면 지도 클릭으로 처리
+      L.DomEvent.stopPropagation(e);
+      selectAlt(j);
+    });
+    altLayers.push(line);
+  });
+  drawRoute({ type: 'FeatureCollection', features: [c.feature] }, altInfo.engine, altInfo.orsFailReason,
+            { ...altInfo.req, color: c.color, keepView: true, quiet: true });
+
+  // 계산한 서비스 안내 (경유지가 있으면 ORS는 후보 기능을 쓸 수 없어 BRouter 사용)
+  const n = altCands.length, { engine, orsFailReason } = altInfo;
+  let t = engine === 'ors'  ? `OpenRouteService로 경로 후보 ${n}개를 찾았습니다`
+        : orsFailReason     ? `ℹ️ OpenRouteService ${orsFailReason.replace(/\.$/, '')} → BRouter로 경로 후보 ${n}개를 찾았습니다`
+        : altInfo.hasKey    ? `ℹ️ 경유지가 있어 BRouter(무료)로 경로 후보 ${n}개를 찾았습니다`
+        :                     `ℹ️ BRouter(무료)로 경로 후보 ${n}개를 찾았습니다`;
+  if (altInfo.req.profile === 'driving-car') t += ' · 시간은 실시간 교통 미반영(막히지 않을 때 기준)';
+  $el['engine-note'].textContent = t;
+
+  renderAltList();
+}
+
+function renderAltList() {
+  // 표시 단위(10 m·1 m)로 비교해 혼자 가장 작은 후보에만 「최단」「오르막 최소」 표시 (같으면 표시 안 함)
+  const onlyMin = vals => { const m = Math.min(...vals); return vals.filter(v => v === m).length === 1 ? m : null; };
+  const dists = altCands.map(c => Math.round(c.dist / 10)), ups = altCands.map(c => Math.round(c.ascent));
+  const minD = onlyMin(dists), minA = onlyMin(ups);
+  const car  = altInfo.req.profile === 'driving-car';
+  // 후보끼리 비교하기 쉽게 10 km 미만은 소수 둘째 자리까지
+  const km = d => d >= 1000 ? (d / 1000).toFixed(d < 10000 ? 2 : 1) + ' km' : Math.round(d) + ' m';
+  $el['alt-list'].innerHTML = altCands.map((c, i) => {
+    const tags = [dists[i] === minD && '최단', !car && ups[i] === minA && '오르막 최소'].filter(Boolean);
+    return `<button type="button" class="alt-row${i === altSel ? ' selected' : ''}" onclick="selectAlt(${i})">
+      <span class="alt-swatch" style="background:${c.color}"></span>
+      <span class="alt-main"><span class="alt-name">후보 ${i + 1}</span>${tags.map(t => `<span class="alt-tag">${t}</span>`).join('')}
+        <span class="alt-stats">${km(c.dist)} · ↑${Math.round(c.ascent)} m · ${durFmt(c.sec)}</span></span>
+    </button>`;
+  }).join('');
+  $el['alt-note'].textContent = altCands.length > 1
+    ? '목록이나 지도의 점선을 누르면 그 경로로 바뀝니다. GPX·엑셀·구글 어스는 고른 경로로 저장됩니다.'
+    : '이 구간은 다른 길을 찾지 못했습니다. 경유지를 추가하면 원하는 길로 유도할 수 있어요.';
+  $el['alt-card'].style.display = 'block';
+}
+
+// ──────────────────────────────────────────
 // 경로 그리기 + 하단 정보 바 업데이트
 // ──────────────────────────────────────────
 let routeEngineName = '';   // 엑셀 저장용: 이 경로를 계산한 서비스
@@ -1769,9 +1965,9 @@ function drawRoute(geojson, engine = 'ors', orsFailReason = null, req = {}) {
   if (!feature) { showError('경로 데이터가 없습니다.'); return; }
 
   routeLayer = L.geoJSON(feature, {
-    style: { color: '#3b82f6', weight: 5, opacity: 0.88 },
+    style: { color: req.color || '#3b82f6', weight: 5, opacity: 0.88 },
   }).addTo(map);
-  map.fitBounds(routeLayer.getBounds(), routeFitOptions());
+  if (!req.keepView) map.fitBounds(routeLayer.getBounds(), routeFitOptions());
 
   // 좌표 저장
   const coords = feature.geometry.coordinates;
@@ -1783,9 +1979,7 @@ function drawRoute(geojson, engine = 'ors', orsFailReason = null, req = {}) {
   // 등산·도보·러닝은 오르막·내리막을 반영해 직접 계산, 자전거·산악자전거·자동차는 엔진 계산값
   routeEngineTime = routeProfile.startsWith('cycling') || routeProfile === 'driving-car';
   routeIsRun  = routeProfile === 'running';
-  const durSec = routeEngineTime ? (summary.duration ?? 0)
-               : routeIsRun  ? estimateRunSeconds(routePoints)
-               : estimateHikeSeconds(routePoints);
+  const durSec = routeSeconds(routePoints, summary, routeProfile);
   routeDurSec = durSec;
   updateInfoBar({
     dist:    summary.distance ?? 0,
@@ -1801,8 +1995,7 @@ function drawRoute(geojson, engine = 'ors', orsFailReason = null, req = {}) {
     note.textContent = orsFailReason
       ? `ℹ️ OpenRouteService ${orsFailReason.replace(/\.$/, '')} → BRouter로 계산했습니다`
       : 'ℹ️ BRouter(무료)로 계산했습니다 · 키를 넣으면 OpenRouteService 사용';
-    showHint('BRouter로 경로를 계산했습니다');
-    setTimeout(hideHint, 3500);
+    if (!req.quiet) { showHint('BRouter로 경로를 계산했습니다'); setTimeout(hideHint, 3500); }
   } else {
     note.textContent = 'OpenRouteService로 계산했습니다';
   }
@@ -1986,6 +2179,7 @@ function resetAll() {
   $el['search-go-btn'].disabled = false;
   if ($el['search-results'].querySelector('.search-loading')) $el['search-results'].innerHTML = '';
   cancelExcelLookup('');
+  clearAlts();
   ['start-lat','start-lng','goal-lat','goal-lng'].forEach(id => { $el[id].value = ''; });
   if (startMarker)      { map.removeLayer(startMarker);      startMarker      = null; }
   if (endMarker)        { map.removeLayer(endMarker);        endMarker        = null; }
@@ -2060,6 +2254,7 @@ function parseAndDisplayGpx(xmlStr, fileName) {
   if (points.length < 2) throw new Error('유효한 좌표가 2개 미만입니다.');
 
   cancelExcelLookup();
+  clearAlts();
   // ── 기존 레이어 정리 ──
   if (routeLayer)       { map.removeLayer(routeLayer);       routeLayer       = null; }
   if (startMarker)      { map.removeLayer(startMarker);      startMarker      = null; }
@@ -2402,6 +2597,7 @@ function setLoading(on) {
   $el['find-spinner'].style.display = on ? 'block' : 'none';
   if (on) {
     $el['find-btn'].disabled = true;
+    $el['alt-btn'].disabled  = true;
   } else {
     onCoordInput(); // 좌표·API 키 상태를 다시 검사해 버튼 활성화 여부 결정
   }
