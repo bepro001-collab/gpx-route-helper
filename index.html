@@ -927,6 +927,8 @@ let pickMode        = null;
 let routePoints     = [];
 // 🔀 경로 후보: 후보 목록, 고르지 않은 후보 선(점선), 후보를 찾은 지점들, 고른 후보 번호, 계산 정보
 let altCands = [], altLayers = [], altKey = '', altSel = 0, altInfo = null;
+// 경로 계산 요청 번호 — 초기화·GPX 불러오기 때 올려서, 그 전에 보낸 계산 결과가 늦게 와도 버림
+let routeReqSeq = 0;
 let selectedProfile = 'foot-hiking';
 
 // 경유지
@@ -1676,6 +1678,7 @@ let findBusy = false;   // 경로 계산 중 중복 요청 방지
 async function findRoute() {
   if (findBusy) return;
   findBusy = true;
+  const seq = ++routeReqSeq;
   hideError(); setLoading(true);
   clearAlts();
   routePoints = [];
@@ -1704,6 +1707,7 @@ async function findRoute() {
     if (apiKey) {
       try {
         const geojson = await fetchOrsRoute(coords, apiKey, req.profile);
+        if (seq !== routeReqSeq) return;   // 그사이 초기화·GPX 불러오기 → 결과 버림
         drawRoute(geojson, 'ors', null, req);
         return;
       } catch (e) {
@@ -1711,17 +1715,27 @@ async function findRoute() {
       }
     }
     const geojson = await fetchBrouterRoute(coords, req.profile);
+    if (seq !== routeReqSeq) return;
     drawRoute(geojson, 'brouter', orsFailReason, req);
   } catch (e) {
+    if (seq !== routeReqSeq) return;
     let msg = e.message;
     if (orsFailReason) msg = `OpenRouteService: ${orsFailReason} / BRouter: ${msg}`;
     showError(msg);
     renderLegTable();   // 경로가 없어졌으니 구간표도 숨김
     if (isPhone()) { showHint('⚠️ 경로를 찾지 못했습니다. 메뉴에서 내용을 확인하세요.'); setTimeout(hideHint, 4000); }
   } finally {
-    setLoading(false);
-    findBusy = false;
+    if (seq === routeReqSeq) { setLoading(false); findBusy = false; }   // 취소됐으면 이미 정리됨
   }
+}
+
+// 진행 중인 경로 계산(경로 찾기·후보 찾기)을 취소: 결과가 늦게 와도 버리고 버튼은 바로 원래대로
+function cancelRouteRequests() {
+  routeReqSeq++;
+  if (!findBusy) return;
+  findBusy = false;
+  $el['alt-btn'].textContent = '🔀 다른 경로 후보 찾기';
+  setLoading(false);
 }
 
 async function fetchOrsRoute(coords, apiKey, profile = selectedProfile, extra = {}) {
@@ -1742,6 +1756,9 @@ function orsErrorText(msg) {
   if (/HTTP 40[13]/.test(msg)) return 'API 키가 올바르지 않습니다.';
   if (/HTTP 429/.test(msg))    return '오늘 사용 한도를 넘었습니다.';
   if (msg.includes('2010'))    return '경로를 찾지 못했습니다.';
+  const lim = msg.match(/must not be greater than ([\d.]+) ?meters/i);   // 후보·우회 기능의 거리 한도
+  if (lim) return `거리 한도(${Math.round(+lim[1] / 1000)} km)를 넘습니다.`;
+  if (/exceed.*(limit|maximum)/i.test(msg)) return '요청이 서비스 한도(거리 등)를 넘습니다.';
   const m = msg.match(/routable point within a radius of ([\d.]+) meters of specified coordinate (\d+)/);
   if (m) {
     const i = +m[2];
@@ -1826,10 +1843,12 @@ function routeSeconds(points, summary, profile) {
 async function findAlternatives() {
   if (findBusy) return;
   findBusy = true;
+  const seq = ++routeReqSeq;
+  const stale = () => seq !== routeReqSeq;   // 그사이 초기화·GPX 불러오기 → 결과 버림
   hideError();
   clearAlts();
   $el['find-btn'].disabled = $el['alt-btn'].disabled = true;
-  const label = t => { $el['alt-btn'].textContent = t; };
+  const label = t => { if (!stale()) $el['alt-btn'].textContent = t; };
   label('⏳ 경로 후보 찾는 중…');
 
   const apiKey = getApiKey();
@@ -1845,12 +1864,14 @@ async function findAlternatives() {
         feats = data.features || [];
         engine = 'ors';
       } catch (e) { orsFailReason = orsErrorText(e.message); }
+      if (stale()) return;
     }
     if (!feats.length) {
       for (let i = 0; i < 4; i++) {   // BRouter는 후보를 하나씩 받음 (서버에 부담을 주지 않게 차례로)
         label(`⏳ 경로 후보 찾는 중… (${i + 1}/4)`);
         try { feats.push((await fetchBrouterRoute(coords, req.profile, i)).features[0]); }
-        catch (e) { if (i === 0) throw e; }   // 첫 경로가 안 되면 오류, 나머지 후보는 없으면 건너뜀
+        catch (e) { if (i === 0 && !stale()) throw e; }   // 첫 경로가 안 되면 오류, 나머지 후보는 없으면 건너뜀
+        if (stale()) return;
       }
     }
     const uniq = [];
@@ -1877,14 +1898,17 @@ async function findAlternatives() {
                                  : '다른 길 후보를 찾지 못했습니다');
     setTimeout(hideHint, 4000);
   } catch (e) {
+    if (stale()) return;
     let msg = e.message;
     if (orsFailReason) msg = `OpenRouteService: ${orsFailReason} / BRouter: ${msg}`;
     showError(msg);
     if (isPhone()) { showHint('⚠️ 경로 후보를 찾지 못했습니다. 메뉴에서 내용을 확인하세요.'); setTimeout(hideHint, 4000); }
   } finally {
-    label('🔀 다른 경로 후보 찾기');
-    findBusy = false;
-    onCoordInput();
+    if (!stale()) {   // 취소됐으면 cancelRouteRequests가 이미 정리함
+      label('🔀 다른 경로 후보 찾기');
+      findBusy = false;
+      onCoordInput();
+    }
   }
 }
 
@@ -2179,6 +2203,7 @@ function resetAll() {
   $el['search-go-btn'].disabled = false;
   if ($el['search-results'].querySelector('.search-loading')) $el['search-results'].innerHTML = '';
   cancelExcelLookup('');
+  cancelRouteRequests();
   clearAlts();
   ['start-lat','start-lng','goal-lat','goal-lng'].forEach(id => { $el[id].value = ''; });
   if (startMarker)      { map.removeLayer(startMarker);      startMarker      = null; }
@@ -2254,6 +2279,7 @@ function parseAndDisplayGpx(xmlStr, fileName) {
   if (points.length < 2) throw new Error('유효한 좌표가 2개 미만입니다.');
 
   cancelExcelLookup();
+  cancelRouteRequests();
   clearAlts();
   // ── 기존 레이어 정리 ──
   if (routeLayer)       { map.removeLayer(routeLayer);       routeLayer       = null; }
