@@ -312,7 +312,6 @@
     .btn:disabled { opacity: .4; cursor: not-allowed; }
     .btn-primary { background: linear-gradient(135deg,#3b82f6,#2563eb); color:#fff; }
     .btn-success { background: linear-gradient(135deg,#22c55e,#16a34a); color:#fff; }
-    .btn-kml     { background: linear-gradient(135deg,#06b6d4,#0e7490); color:#fff; }
     .btn-outline { background: transparent; border: 1px solid #dde1e7; color: #555; font-size: 12px; }
 
     /* GPX 파일명 모달 */
@@ -750,11 +749,6 @@
     💾 GPX 파일 다운로드
   </button>
 
-  <!-- KML 다운로드 (구글 어스용) -->
-  <button class="btn btn-kml" id="kml-btn" onclick="openGpxModal('kml')" disabled="" title="구글 어스(웹·Pro)에서 열 수 있는 KML 파일로 저장">
-    🌍 KML 파일 다운로드 (구글 어스용)
-  </button>
-
   <!-- 엑셀로 저장 (지점·구간) -->
   <button class="btn btn-xlsx" id="xlsx-btn" onclick="openGpxModal('xlsx')" disabled title="출발·경유·도착지와 구간별 정보를 엑셀 파일로 저장 (「엑셀로 지점 불러오기」로 다시 불러올 수 있음)">
     📊 엑셀로 저장 (지점·구간)
@@ -1139,7 +1133,7 @@ function initMap() {
     'rib-distance','rib-duration','rib-ascent','rib-descent',
     'rib-diff','rib-avg-slope','rib-max-slope',
     'waypoints-list','map-hint','btn-set-start','btn-set-end',
-    'gpx-modal-overlay','gpx-modal-input','gpx-modal-title','gpx-modal-hint','kml-btn',   // 파일명 모달·KML 버튼
+    'gpx-modal-overlay','gpx-modal-input','gpx-modal-title','gpx-modal-hint',   // 파일명 모달
     'engine-note','gps-btn','gps-status','share-btn','leg-card','leg-table','xlsx-btn',
     'excel-status','start-name','goal-name','excel-load-btn',
   ].forEach(id => { $el[id] = document.getElementById(id); });
@@ -1827,10 +1821,9 @@ function drawRoute(geojson, engine = 'ors', orsFailReason = null, req = {}) {
 // ──────────────────────────────────────────
 // GPX 파일명 모달
 // ──────────────────────────────────────────
-// 다운로드 버튼(GPX·KML) 활성화를 한 번에 처리
+// 다운로드 버튼(GPX) 활성화 — KML은 「🌍 구글 어스에서 보기」 안내 창에서 받음
 function setDownloadEnabled(on) {
   $el['gpx-btn'].disabled = !on;
-  $el['kml-btn'].disabled = !on;
 }
 
 let downloadFormat = 'gpx'; // 파일명 모달이 저장할 형식: 'gpx' | 'kml'
