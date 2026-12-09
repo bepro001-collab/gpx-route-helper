@@ -324,7 +324,7 @@
     #reset-btn:hover { background: #f7f8fa; }
 
     /* GPX 불러오기 버튼 */
-    #gpx-import-btn, #gmaps-btn {
+    #gpx-import-btn, #gmaps-btn, #gearth-btn {
       background: #fff; border: 1px solid #dde1e7;
       border-radius: 20px; padding: 7px 16px;
       font-size: 12px; font-weight: 600; cursor: pointer;
@@ -334,6 +334,7 @@
     }
     #gpx-import-btn:hover { background: #f0fdf4; border-color: #86efac; color: #15803d; }
     #gmaps-btn:hover      { background: #eff6ff; border-color: #93c5fd; color: #1d4ed8; }
+    #gearth-btn:hover     { background: #ecfeff; border-color: #67e8f9; color: #0e7490; }
 
     /* 드래그 앤 드롭 수신 중 오버레이 */
     #map-wrap.drag-over::after {
@@ -528,6 +529,7 @@
     <button id="reset-btn" onclick="resetAll()">↺ 초기화</button>
     <button id="gpx-import-btn" onclick="document.getElementById('gpx-file-input').click()">📂 GPX 불러오기</button>
     <button id="gmaps-btn" title="지금 보이는 지도 영역을 구글 지도 새 탭에서 엽니다" onclick="openInGoogleMaps()">🌐 구글 지도에서 보기</button>
+    <button id="gearth-btn" title="지금 보이는 지도 영역을 구글 어스(웹) 새 탭에서 엽니다" onclick="openInGoogleEarth()">🌍 구글 어스에서 보기</button>
     <input type="file" id="gpx-file-input" accept=".gpx" style="display:none" onchange="loadGpxFile(this)">
   </div>
 
@@ -709,6 +711,19 @@ function openInGoogleMaps() {
     zoom: String(zoom), basemap,
   });
   window.open('https://www.google.com/maps/@?' + params, '_blank', 'noopener');
+}
+
+// 구글 어스에서 보기 — 현재 지도 중심과 화면에 보이는 범위를 카메라 거리로 바꿔 새 탭으로 연다
+function openInGoogleEarth() {
+  const c = map.getCenter();
+  // 화면 세로로 보이는 실제 거리(m) → 시야각 35°로 그만큼 보이는 카메라 거리
+  const visibleH = map.distance(map.containerPointToLatLng([0, 0]),
+                                map.containerPointToLatLng([0, map.getSize().y]));
+  const FOV = 35;
+  const range = Math.max(300, Math.round(visibleH / (2 * Math.tan(FOV / 2 * Math.PI / 180))));
+  // 형식: @위도,경도,지면고도a,카메라거리d,시야각y,방위h,기울기t,회전r (기울기 0 = 위에서 내려다봄)
+  const cam = `@${c.lat.toFixed(6)},${c.lng.toFixed(6)},0a,${range}d,${FOV}y,0h,0t,0r`;
+  window.open('https://earth.google.com/web/' + cam, '_blank', 'noopener');
 }
 
 // ──────────────────────────────────────────
