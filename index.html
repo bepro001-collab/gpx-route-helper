@@ -815,7 +815,7 @@ let wpIds     = [];
 let wpMarkers = {};
 let wpCounter = 0;
 
-const ORS_BASE = 'https://api.openrouteservice.org/v2/directions';
+const ORS_BASE = 'https://api.heigit.org/openrouteservice/v2/directions';   // 2026-11-24 옛 주소(api.openrouteservice.org) 종료
 // 키 없이 쓰는 무료 경로 서버 (ORS 키가 없거나 ORS 요청이 실패하면 자동 사용)
 const BROUTER_BASE = 'https://brouter.de/brouter';
 // 러닝은 두 엔진 모두 전용 프로필이 없어 도보 경로를 사용 (시간만 러닝 속도로 계산)
