@@ -1286,8 +1286,10 @@ function onCoordTyped(type) {
   onCoordInput();
 }
 // 파일 기본 이름: 장소명이 있으면 「원터골-매봉-옛골」, 없으면 「등산경로_날짜」
+// 지금 지도의 경로 유형: 찾은 경로가 있으면 그 경로를 계산한 유형, 아니면 선택된 버튼
+const shownProfile = () => (routeFromFind && routePoints.length ? routeProfile : selectedProfile);
 function defaultFileName() {
-  const label = PROFILE_LABELS[selectedProfile] || '경로';
+  const label = PROFILE_LABELS[shownProfile()] || '경로';
   const names = [placeNames.start, ...wpIds.map(id => wpNames[id]), placeNames.end].filter(Boolean);
   const joined = names.join('-').replace(/[\\/:*?"<>|&]/g, '').replace(/\s+/g, ' ').trim();
   return joined ? joined.slice(0, 80) : `${label}_${localDateStr()}`;
@@ -1463,6 +1465,7 @@ function applyWaypointOrder() {
   }
   $el['waypoints-list'].appendChild(frag);
   refreshWaypointUI();
+  onCoordInput();   // 순서가 바뀌면 옛 경로의 구간표는 숨김
 }
 
 function moveWaypoint(id, dir) {
@@ -1622,6 +1625,7 @@ async function findRoute() {
     let msg = e.message;
     if (orsFailReason) msg = `OpenRouteService: ${orsFailReason} / BRouter: ${msg}`;
     showError(msg);
+    renderLegTable();   // 경로가 없어졌으니 구간표도 숨김
     if (isPhone()) { showHint('⚠️ 경로를 찾지 못했습니다. 메뉴에서 내용을 확인하세요.'); setTimeout(hideHint, 4000); }
   } finally {
     setLoading(false);
@@ -1773,9 +1777,11 @@ function openGpxModal(format = 'gpx') {
   $el['gpx-modal-title'].textContent = `${{ kml: '🌍', xlsx: '📊' }[format] || '💾'} ${ext} 파일명 입력`;
   $el['gpx-modal-hint'].textContent  = `.${format} 확장자는 자동으로 붙습니다. 비워두면 기본 이름으로 저장됩니다.`
     + (format !== 'xlsx' || computeLegs() ? ''
+      : !routePoints.length ? (routeFromFind
+          ? ' 지금은 찾은 경로가 없어 「지점」 시트만 저장됩니다. 「경로 찾기」로 경로를 찾으면 「구간」 시트도 들어갑니다.'
+          : ' 아직 경로를 찾지 않아 「지점」 시트만 저장됩니다.')
       : routeFromFind ? ' 경로를 찾은 뒤 지점이 바뀌어 「지점」 시트만 저장됩니다. 「경로 찾기」를 다시 누르면 「구간」 시트도 들어갑니다.'
-      : routePoints.length ? ' 불러온 GPX 경로에는 구간 정보가 없어 「지점」 시트만 저장됩니다.'
-      : ' 아직 경로를 찾지 않아 「지점」 시트만 저장됩니다.');
+      : ' 불러온 GPX 경로에는 구간 정보가 없어 「지점」 시트만 저장됩니다.');
   $el['gpx-modal-input'].value = defaultFileName();
   $el['gpx-modal-overlay'].classList.add('open');
   $el['gpx-modal-input'].select();
@@ -1798,7 +1804,7 @@ function confirmGpxDownload() {
 // ──────────────────────────────────────────
 function downloadGpx(customName) {
   if (!routePoints.length) return;
-  const label = PROFILE_LABELS[selectedProfile] || '경로';
+  const label = PROFILE_LABELS[shownProfile()] || '경로';
   const now   = new Date().toISOString().replace(/\.\d+Z$/, 'Z');  // GPX <time> 용 UTC 타임스탬프
 
   // 파일명 처리: OS·XML 금지 특수문자 제거(&포함), 비어있으면 기본값
@@ -1859,7 +1865,7 @@ function saveTextFile(text, mimeType, fileName) {
 // ──────────────────────────────────────────
 function downloadKml(customName) {
   if (!routePoints.length) return;
-  const label    = PROFILE_LABELS[selectedProfile] || '경로';
+  const label    = PROFILE_LABELS[shownProfile()] || '경로';
   const safeName = (customName || '').replace(/[\\/:*?"<>|&]/g, '').trim() || defaultFileName();
   const xmlName  = htmlEsc(safeName);
 
@@ -2880,19 +2886,14 @@ function parseStopsFromWorkbook(XLSX, wb) {
   const profile = findSavedProfile(sheets);
 
   // 둘 다 있으면 좌표가 있는 「지점」을 씀. 단, 지점 시트가 양식 예시 그대로면 사용자가 채운 「구간」을 씀
-  const pointStops = point?.stops || [];
-  const isExample = point && point.stops.length === TEMPLATE_EXAMPLE.length
-    && point.stops.every((s, i) => s.name === TEMPLATE_EXAMPLE[i]);
-  if (isExample && (leg || legErr)) point = null;
+  const isExample = r => !!r && r.stops.length === TEMPLATE_EXAMPLE.length
+    && r.stops.every((s, i) => s.name === TEMPLATE_EXAMPLE[i]);
+  // 지점 시트가 양식 예시 그대로이고 구간 시트를 고쳤으면(또는 구간 시트에 오류) 구간 시트를 씀
+  if (isExample(point) && (legErr || (leg && !isExample(leg)))) point = null;
   if (point) return { ...point, source: 'point', profile };
-  if (leg) {
-    // 지점 시트에 같은 이름의 좌표가 있으면 그대로 씀 (나머지는 장소명으로 찾음)
-    for (const st of leg.stops) {
-      const hit = pointStops.find(p => p.lat != null && placeKey(p.name) === placeKey(st.name));
-      if (hit) Object.assign(st, { lat: hit.lat, lng: hit.lng, lookup: false });
-    }
-    return { ...leg, source: 'leg', profile };
-  }
+  // 지점 시트에 오류가 있는데 구간 시트가 예시 그대로면 → 예시를 불러오지 말고 지점 시트의 오류를 알림
+  if (pointErr && (!leg || isExample(leg))) throw pointErr;
+  if (leg) return { ...leg, source: 'leg', profile };   // 위치는 모두 장소명으로 찾음
   throw pointErr || legErr || new SheetError('지점 표를 찾지 못했습니다. 첫 줄에 「구분 · 장소명 · 위도 · 경도」 또는 「번호 · 출발 · 도착」 제목을 적어 주세요. (📄 양식 참고)');
 }
 
