@@ -248,6 +248,7 @@
     .btn:disabled { opacity: .4; cursor: not-allowed; }
     .btn-primary { background: linear-gradient(135deg,#3b82f6,#2563eb); color:#fff; }
     .btn-success { background: linear-gradient(135deg,#22c55e,#16a34a); color:#fff; }
+    .btn-kml     { background: linear-gradient(135deg,#06b6d4,#0e7490); color:#fff; }
     .btn-outline { background: transparent; border: 1px solid #dde1e7; color: #555; font-size: 12px; }
 
     /* GPX 파일명 모달 */
@@ -512,6 +513,11 @@
     💾 GPX 파일 다운로드
   </button>
 
+  <!-- KML 다운로드 (구글 어스용) -->
+  <button class="btn btn-kml" id="kml-btn" onclick="openGpxModal('kml')" disabled="" title="구글 어스(웹·Pro)에서 열 수 있는 KML 파일로 저장">
+    🌍 KML 파일 다운로드 (구글 어스용)
+  </button>
+
   <!-- 초기화 -->
   <button class="btn btn-outline" onclick="resetAll()">↺ 전체 초기화</button>
 
@@ -607,7 +613,7 @@
 <!-- GPX 파일명 입력 모달 — 반드시 <script> 앞에 위치해야 initMap()의 $el 캐싱이 정상 동작 -->
 <div id="gpx-modal-overlay" onclick="if(event.target===this)closeGpxModal()">
   <div id="gpx-modal">
-    <h3>💾 GPX 파일명 입력</h3>
+    <h3 id="gpx-modal-title">💾 GPX 파일명 입력</h3>
     <input type="text" id="gpx-modal-input" placeholder="파일명을 입력하세요" maxlength="60" onkeydown="if(event.key==='Enter')confirmGpxDownload(); if(event.key==='Escape')closeGpxModal()">
     <p id="gpx-modal-hint">.gpx 확장자는 자동으로 붙습니다. 비워두면 기본 이름으로 저장됩니다.</p>
     <div id="gpx-modal-btns">
@@ -739,7 +745,7 @@ function initMap() {
     'rib-distance','rib-duration','rib-ascent','rib-descent',
     'rib-diff','rib-avg-slope','rib-max-slope',
     'waypoints-list','map-hint','btn-set-start','btn-set-end',
-    'gpx-modal-overlay','gpx-modal-input',   // GPX 파일명 모달
+    'gpx-modal-overlay','gpx-modal-input','gpx-modal-title','gpx-modal-hint','kml-btn',   // 파일명 모달·KML 버튼
   ].forEach(id => { $el[id] = document.getElementById(id); });
 
   // API 키 복원
@@ -1034,7 +1040,7 @@ function onCoordInput() {
 async function findRoute() {
   hideError(); setLoading(true);
   routePoints = [];
-  $el['gpx-btn'].disabled = true;
+  setDownloadEnabled(false);
   $el['route-overlay'].style.display = 'none';
 
   const apiKey   = getApiKey();
@@ -1105,7 +1111,7 @@ function drawRoute(geojson) {
   });
 
   $el['route-overlay'].style.display = 'flex';
-  $el['gpx-btn'].disabled = false;
+  setDownloadEnabled(true);
   drawElevChart(routePoints);
   showResetBtn();
 }
@@ -1113,8 +1119,20 @@ function drawRoute(geojson) {
 // ──────────────────────────────────────────
 // GPX 파일명 모달
 // ──────────────────────────────────────────
-function openGpxModal() {
+// 다운로드 버튼(GPX·KML) 활성화를 한 번에 처리
+function setDownloadEnabled(on) {
+  $el['gpx-btn'].disabled = !on;
+  $el['kml-btn'].disabled = !on;
+}
+
+let downloadFormat = 'gpx'; // 파일명 모달이 저장할 형식: 'gpx' | 'kml'
+
+function openGpxModal(format = 'gpx') {
   if (!routePoints.length) return;
+  downloadFormat = format;
+  const ext = format === 'kml' ? 'KML' : 'GPX';
+  $el['gpx-modal-title'].textContent = `${format === 'kml' ? '🌍' : '💾'} ${ext} 파일명 입력`;
+  $el['gpx-modal-hint'].textContent  = `.${format} 확장자는 자동으로 붙습니다. 비워두면 기본 이름으로 저장됩니다.`;
   const label = PROFILE_LABELS[selectedProfile] || '경로';
   $el['gpx-modal-input'].value = `${label}_${localDateStr()}`;
   $el['gpx-modal-overlay'].classList.add('open');
@@ -1129,7 +1147,7 @@ function closeGpxModal() {
 function confirmGpxDownload() {
   const raw = $el['gpx-modal-input'].value.trim();
   closeGpxModal();
-  downloadGpx(raw);
+  if (downloadFormat === 'kml') downloadKml(raw); else downloadGpx(raw);
 }
 
 // GPX 다운로드
@@ -1178,13 +1196,73 @@ ${trkpts}
   </trk>
 </gpx>`;
 
-  const blob = new Blob([gpx], { type: 'application/gpx+xml' });
+  saveTextFile(gpx, 'application/gpx+xml', `${safeName}.gpx`);
+}
+
+// 텍스트를 파일로 저장 (GPX·KML 공용)
+function saveTextFile(text, mimeType, fileName) {
+  const blob = new Blob([text], { type: mimeType });
   const url  = URL.createObjectURL(blob);
-  const a = Object.assign(document.createElement('a'), { href: url, download: `${safeName}.gpx` });
+  const a = Object.assign(document.createElement('a'), { href: url, download: fileName });
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(url), 1000); // 비동기 다운로드 시작 후 해제
+}
+
+// ──────────────────────────────────────────
+// KML 다운로드 (구글 어스용)
+// ──────────────────────────────────────────
+function downloadKml(customName) {
+  if (!routePoints.length) return;
+  const label    = PROFILE_LABELS[selectedProfile] || '경로';
+  const safeName = (customName || '').replace(/[\\/:*?"<>|&]/g, '').trim() || `${label}_${localDateStr()}`;
+  const xmlName  = htmlEsc(safeName);
+
+  // KML 좌표 순서는 경도,위도,고도
+  const coords = routePoints.map(p => `${p.lng.toFixed(7)},${p.lat.toFixed(7)},${p.ele.toFixed(1)}`).join(' ');
+
+  // 출발·경유·도착 지점
+  const pts = [{ name: '출발지', style: 'start', lat: routePoints[0].lat, lng: routePoints[0].lng }];
+  wpIds.forEach((id, idx) => {
+    const lat = parseFloat(document.getElementById(`wp-lat-${id}`).value);
+    const lng = parseFloat(document.getElementById(`wp-lng-${id}`).value);
+    if (!isNaN(lat) && !isNaN(lng)) pts.push({ name: `경유지 ${idx + 1}`, style: 'wp', lat, lng });
+  });
+  pts.push({ name: '도착지', style: 'end', lat: routePoints.at(-1).lat, lng: routePoints.at(-1).lng });
+
+  const placemarks = pts.map(p => `    <Placemark>
+      <name>${htmlEsc(p.name)}</name>
+      <styleUrl>#${p.style}</styleUrl>
+      <Point><coordinates>${p.lng.toFixed(7)},${p.lat.toFixed(7)},0</coordinates></Point>
+    </Placemark>`).join('\n');
+
+  // 아이콘 색 (KML 색상은 aabbggrr 순서)
+  const pin = (id, color) => `    <Style id="${id}"><IconStyle><color>${color}</color><scale>1.1</scale>
+      <Icon><href>https://maps.google.com/mapfiles/kml/paddle/wht-blank.png</href></Icon></IconStyle></Style>`;
+
+  const kml = `<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2">
+  <Document>
+    <name>${xmlName}</name>
+    <Style id="route"><LineStyle><color>fff6823b</color><width>4</width></LineStyle></Style>
+${pin('start', 'ff5ec522')}
+${pin('wp', 'ff0b9ef5')}
+${pin('end', 'ff4444ef')}
+    <Placemark>
+      <name>${xmlName}</name>
+      <styleUrl>#route</styleUrl>
+      <LineString>
+        <tessellate>1</tessellate>
+        <altitudeMode>clampToGround</altitudeMode>
+        <coordinates>${coords}</coordinates>
+      </LineString>
+    </Placemark>
+${placemarks}
+  </Document>
+</kml>`;
+
+  saveTextFile(kml, 'application/vnd.google-earth.kml+xml', `${safeName}.kml`);
 }
 
 // ──────────────────────────────────────────
@@ -1212,7 +1290,7 @@ function resetAll() {
   );
   $el['rib-diff'].textContent = '-';
   $el['rib-diff'].className   = 'rib-val';
-  $el['gpx-btn'].disabled          = true;
+  setDownloadEnabled(false);
   $el['find-btn'].disabled         = true;
   $el['reset-btn'].style.display   = 'none';
   $el['search-results'].innerHTML  = '';
@@ -1302,7 +1380,7 @@ function parseAndDisplayGpx(xmlStr, fileName) {
 
   // ── 오버레이 표시 및 고도 차트 그리기 ──
   $el['route-overlay'].style.display = 'flex';
-  $el['gpx-btn'].disabled = false;
+  setDownloadEnabled(true);
   drawElevChart(routePoints);
   showResetBtn();
   hideError();
