@@ -4,6 +4,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>🗺️ GPX 경로 만들기 도우미</title>
 
+  <!-- 방문 통계: GoatCounter (쿠키 없음, 개인정보 안 모음).
+       공유 링크의 지점 좌표(주소 ? 뒤)가 통계로 넘어가지 않도록, 통계 스크립트보다 먼저 주소창에서 떼어 둠 -->
+  <script>
+    window.startQuery = location.search;
+    if (location.search) history.replaceState(null, '', location.pathname + location.hash);
+    window.goatcounter = { path: location.pathname || '/' };
+  </script>
+  <script data-goatcounter="https://bepro001.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 
@@ -919,6 +928,11 @@
 
 <!-- ════════════════ 스크립트 ════════════════ -->
 <script>
+// 기능 사용 횟수 집계 (GoatCounter 이벤트) — 통계가 막혀 있거나 아직 안 불러와졌어도 앱 동작엔 영향 없음
+function track(name, title) {
+  try { window.goatcounter?.count?.({ path: name, title, event: true }); } catch {}
+}
+
 // ──────────────────────────────────────────
 // 상태
 // ──────────────────────────────────────────
@@ -1059,6 +1073,7 @@ function saveApiKey() { localStorage.setItem('ors_api_key', getApiKey()); onCoor
 let currentBaseName = '🗺️ 일반 지도';
 
 function openInGoogleMaps() {
+  track('google-maps', '구글 지도에서 보기');
   const c = map.getCenter();
   const zoom = Math.min(21, Math.max(0, Math.round(map.getZoom())));
   const basemap = { '🛰️ 위성 사진': 'satellite', '🇰🇷 브이월드 위성 (한국)': 'satellite', '⛰️ 지형도': 'terrain' }[currentBaseName] || 'roadmap';
@@ -1086,6 +1101,7 @@ function openEarthView() {
 }
 // 경로가 있으면 KML 받기 + 여는 방법 안내, 없으면 지금 영역만
 function openInGoogleEarth() {
+  track('google-earth', '구글 어스에서 보기');
   if (!routePoints.length) { openEarthView(); return; }
   document.getElementById('ge-file-name').textContent = `「${defaultFileName()}.kml」`;
   document.getElementById('ge-modal-overlay').classList.add('open');
@@ -1678,6 +1694,7 @@ let findBusy = false;   // 경로 계산 중 중복 요청 방지
 async function findRoute() {
   if (findBusy) return;
   findBusy = true;
+  track('find-route', '경로 찾기');
   const seq = ++routeReqSeq;
   hideError(); setLoading(true);
   clearAlts();
@@ -1843,6 +1860,7 @@ function routeSeconds(points, summary, profile) {
 async function findAlternatives() {
   if (findBusy) return;
   findBusy = true;
+  track('find-alternatives', '다른 경로 후보 찾기');
   const seq = ++routeReqSeq;
   const stale = () => seq !== routeReqSeq;   // 그사이 초기화·GPX 불러오기 → 결과 버림
   hideError();
@@ -2070,6 +2088,7 @@ function closeGpxModal() {
 function confirmGpxDownload() {
   const raw = $el['gpx-modal-input'].value.trim();
   closeGpxModal();
+  track(`save-${downloadFormat === 'xlsx' ? 'excel' : downloadFormat}`, { gpx: 'GPX 저장', xlsx: '엑셀 저장', kml: 'KML 저장' }[downloadFormat] || '저장');
   if (downloadFormat === 'kml') downloadKml(raw);
   else if (downloadFormat === 'xlsx') downloadXlsx(raw);
   else downloadGpx(raw);
@@ -2244,6 +2263,7 @@ function resetAll() {
 function loadGpxFile(input) {
   const file = input.files[0];
   if (!file) return;
+  track('load-gpx', 'GPX 불러오기');
   input.value = ''; // 같은 파일 재선택 허용
 
   const reader = new FileReader();
@@ -2973,7 +2993,7 @@ async function shareRoute() {
 
 // 공유 링크로 들어오면 지점을 채우고 경로를 바로 찾음
 function loadSharedRoute() {
-  const params = new URLSearchParams(location.search);
+  const params = new URLSearchParams(window.startQuery || '');
   const raw = params.get('route');
   if (!raw) return;
   const pts = raw.split(';').map(t => t.split(',').map(Number))
@@ -3501,6 +3521,7 @@ async function loadExcelFile(input) {
   const file = input.files[0];
   input.value = '';   // 같은 파일을 고쳐서 다시 고를 수 있게
   if (!file) return;
+  track('load-excel', '엑셀로 지점 불러오기');
   showExcelStatus('⏳ 파일을 읽는 중…');
   let XLSX;
   try { XLSX = await loadSheetJs(); }
@@ -3640,6 +3661,7 @@ async function downloadXlsx(customName) {
 }
 
 async function downloadExcelTemplate() {
+  track('excel-template', '엑셀 양식 받기');
   let XLSX;
   try { XLSX = await loadSheetJs(); }
   catch { showExcelStatus('⚠️ 양식을 만드는 프로그램을 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.', true); return; }
