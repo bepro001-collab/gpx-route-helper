@@ -559,11 +559,6 @@
     }
     /* 휴대폰 세로(폭 768 이하) 또는 가로(높이 500 이하) — JS의 PHONE_MQ와 같아야 함 */
     @media (max-width: 768px), (max-height: 500px) {
-      /* 휴대폰: 장소명 입력칸·🔎 찾기는 숨기고, 엑셀·검색으로 정한 이름만 한 줄로 표시 */
-      .name-row, .name-cands { display: none !important; }
-      .place-name { display: block; }
-      .place-name:empty { display: none; }
-
       /* 지도는 화면 전체, 메뉴는 왼쪽에서 밀려 나오는 서랍 */
       #map-wrap { position: fixed; inset: 0; height: 100dvh; }
       #sidebar {
@@ -1293,7 +1288,6 @@ function closeContextMenu() {
 // ──────────────────────────────────────────
 function applyPickedCoord(type, latlng) {
   cancelExcelLookup();
-  if (isPhone() && hasPin(type)) setPlaceName(type, '');
   if (type === 'start') {
     $el['start-lat'].value = latlng.lat.toFixed(6);
     $el['start-lng'].value = latlng.lng.toFixed(6);
@@ -1329,8 +1323,7 @@ function placeEndpointMarker(type, latlng) {
 
 // ──────────────────────────────────────────
 // 장소명: 엑셀·산 검색에서 가져오거나 장소명 칸에 적은 지점 이름
-// PC: 핀을 옮겨도 이름 유지 (칸에서 직접 고칠 수 있음)
-// 휴대폰: 이름 칸이 없으므로, 이미 있던 핀을 옮기면 이름을 지움 (옛 이름이 엉뚱한 곳에 남지 않게)
+// 핀을 옮겨도 이름 유지 (PC·휴대폰 모두 장소명 칸에서 직접 고칠 수 있음)
 // ──────────────────────────────────────────
 const placeNames = { start: '', end: '' };
 const wpNames = {};   // 경유지 id → 장소명
@@ -1388,7 +1381,6 @@ function hasPin(type) {
 }
 function onCoordTyped(type) {
   cancelExcelLookup();
-  if (isPhone() && hasPin(type)) setPlaceName(type, '');
   onCoordInput();
 }
 // 파일 기본 이름: 장소명이 있으면 「원터골-매봉-옛골」, 없으면 「등산경로_날짜」
@@ -1405,7 +1397,6 @@ function defaultFileName() {
 let routeFromFind = false;   // 지금 지도에 있는 경로가 '경로 찾기' 결과인지 (GPX 불러오기 경로는 제외)
 function onPinDragged(type, latlng) {
   cancelExcelLookup();
-  if (isPhone()) setPlaceName(type, '');
   if (type === 'start' || type === 'end') {
     const pre = type === 'start' ? 'start' : 'goal';
     $el[`${pre}-lat`].value = latlng.lat.toFixed(6);
@@ -3494,7 +3485,7 @@ function lookupReport(rep) {
   }
   if (rep.missing.length) {
     lines.push(`❓ 찾지 못한 지점: ${rep.missing.map(s => s.name).join(', ')}`);
-    lines.push(`   → 해당 칸의 ${isPhone() ? '' : '「🔎 찾기」로 후보를 고르거나 '}「🖱 지도 선택」으로 찍어 주세요. 모두 정해지면 「경로 찾기」가 켜집니다.`);
+    lines.push(`   → 해당 칸의 「🔎 찾기」로 후보를 고르거나 「🖱 지도 선택」으로 찍어 주세요. 모두 정해지면 「경로 찾기」가 켜집니다.`);
   }
   return lines.join('\n');
 }
