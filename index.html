@@ -100,6 +100,26 @@
     .search-go-btn:hover    { background: #4f46e5; }
     .search-go-btn:disabled { background: #a5b4fc; cursor: not-allowed; }
 
+    /* 최근 검색어 (이 기기 브라우저에만 저장) */
+    #search-history { border: 1px solid #e0e7ff; border-radius: 8px; background: #fff; overflow: hidden; }
+    #search-history[hidden] { display: none; }
+    .hist-head {
+      display: flex; justify-content: space-between; align-items: center;
+      font-size: 10px; color: #6b7280; padding: 4px 8px; border-bottom: 1px solid #eef0f6;
+    }
+    .hist-head button { border: none; background: none; color: #6366f1; font-size: 10px; cursor: pointer; padding: 2px 4px; }
+    .hist-row { display: flex; align-items: center; border-bottom: 1px solid #f1f3f9; }
+    .hist-row:last-child { border-bottom: none; }
+    .hist-row:hover { background: #eef2ff; }
+    .hist-q {
+      flex: 1; min-width: 0; text-align: left; border: none; background: none; cursor: pointer;
+      padding: 7px 8px; font-size: 12px; color: #1e1b4b;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .hist-q::before { content: '🕘 '; }
+    .hist-del { border: none; background: none; color: #9ca3af; cursor: pointer; padding: 6px 10px; font-size: 12px; }
+    .hist-del:hover { color: #ef4444; }
+
     /* 검색 결과 */
     #search-results {
       max-height: 320px; overflow-y: auto;
@@ -626,6 +646,10 @@
 
       /* 입력칸 글자 16px: 아이폰에서 탭할 때 화면이 확대되는 것 방지 */
       #sidebar input, #gpx-modal-input { font-size: 16px; }
+      /* 최근 검색어: 손가락으로 누르기 쉽게 */
+      .hist-q { padding: 10px 8px; font-size: 14px; }
+      .hist-del { padding: 10px 12px; font-size: 14px; }
+      .hist-head, .hist-head button { font-size: 12px; }
     }
     /* 휴대폰 가로처럼 높이가 낮은 화면: 고도 차트를 숨기고 정보 바만 표시 */
     @media (max-height: 500px) {
@@ -661,9 +685,12 @@
   <div class="search-section">
     <div class="search-label">🔍 산 · 장소 검색</div>
     <div class="search-row">
-      <input type="text" id="mountain-search" placeholder="산·장소 이름 (예: 북한산, 원터골)" onkeydown="if(event.key==='Enter') searchMountain()">
+      <input type="text" id="mountain-search" placeholder="산·장소 이름 (예: 북한산, 원터골)" autocomplete="off"
+        onkeydown="if(event.key==='Enter') searchMountain(); else if(event.key==='Escape') hideSearchHistory()"
+        onfocus="renderSearchHistory()" oninput="renderSearchHistory()" onblur="hideSearchHistorySoon()">
       <button class="search-go-btn" id="search-go-btn" onclick="searchMountain()">검색</button>
     </div>
+    <div id="search-history" hidden onmousedown="event.preventDefault()"></div>
     <div id="search-results"></div>
   </div>
 
@@ -2462,9 +2489,82 @@ function dedupePlaces(items, meters = 200, against = []) {
 // 진행 중인 검색 요청을 취소하기 위한 컨트롤러
 let _searchAbortCtrl = null;
 
+// ── 최근 검색어: 이 기기 브라우저(localStorage)에만 저장, 어디로도 보내지 않음 ──
+const SEARCH_HIST_KEY = 'search_history', SEARCH_HIST_MAX = 10;
+let _histHideTimer = null;
+function loadSearchHistory() {
+  try {
+    const a = JSON.parse(localStorage.getItem(SEARCH_HIST_KEY) || '[]');
+    return Array.isArray(a) ? a.filter(v => typeof v === 'string' && v.trim()).slice(0, SEARCH_HIST_MAX) : [];
+  } catch { return []; }
+}
+function saveSearchHistory(list) {
+  try { localStorage.setItem(SEARCH_HIST_KEY, JSON.stringify(list.slice(0, SEARCH_HIST_MAX))); } catch {}
+}
+function addSearchHistory(q) {
+  q = q.replace(/\s+/g, ' ').trim().slice(0, 60);
+  if (!q) return;
+  const list = loadSearchHistory().filter(v => v.toLowerCase() !== q.toLowerCase());   // 같은 말은 맨 위로
+  list.unshift(q);
+  saveSearchHistory(list);
+}
+function hideSearchHistory() {
+  clearTimeout(_histHideTimer);
+  document.getElementById('search-history').hidden = true;
+}
+// 칸을 벗어나면 잠깐 뒤에 닫음 (목록을 누르는 동안 먼저 닫히지 않게)
+function hideSearchHistorySoon() {
+  clearTimeout(_histHideTimer);
+  _histHideTimer = setTimeout(hideSearchHistory, 200);
+}
+function renderSearchHistory() {
+  clearTimeout(_histHideTimer);
+  const box = document.getElementById('search-history');
+  const input = $el['mountain-search'];
+  const typed = input.value.trim().toLowerCase();
+  // 빈 칸이면 전부, 글자를 치면 그 글자가 들어간 것만 (똑같은 말은 빼고)
+  const list = loadSearchHistory().filter(v => !typed || (v.toLowerCase().includes(typed) && v.toLowerCase() !== typed));
+  box.replaceChildren();
+  if (document.activeElement !== input || !list.length) { box.hidden = true; return; }
+
+  const head = document.createElement('div');
+  head.className = 'hist-head';
+  const label = document.createElement('span');
+  label.textContent = '최근 검색어';
+  const clearBtn = document.createElement('button');
+  clearBtn.type = 'button';
+  clearBtn.textContent = '전체 지우기';
+  clearBtn.onclick = () => { saveSearchHistory([]); hideSearchHistory(); };
+  head.append(label, clearBtn);
+  box.append(head);
+
+  list.forEach(q => {
+    const row = document.createElement('div');
+    row.className = 'hist-row';
+    const pick = document.createElement('button');
+    pick.type = 'button';
+    pick.className = 'hist-q';
+    pick.textContent = q;
+    pick.title = `「${q}」 다시 검색`;
+    pick.onclick = () => { input.value = q; hideSearchHistory(); searchMountain(); };
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'hist-del';
+    del.textContent = '✕';
+    del.title = '이 검색어 지우기';
+    del.setAttribute('aria-label', `「${q}」 검색어 지우기`);
+    del.onclick = () => { saveSearchHistory(loadSearchHistory().filter(v => v !== q)); renderSearchHistory(); };
+    row.append(pick, del);
+    box.append(row);
+  });
+  box.hidden = false;
+}
+
 async function searchMountain() {
   const q = $el['mountain-search'].value.trim();
   if (!q) return;
+  hideSearchHistory();
+  addSearchHistory(q);
 
   // 이전 요청이 아직 진행 중이면 취소 (새 검색으로 인한 abort — 오류 표시 안 함)
   if (_searchAbortCtrl) _searchAbortCtrl.abort();
