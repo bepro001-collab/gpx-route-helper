@@ -2778,22 +2778,42 @@ async function searchMountain() {
   goBtn.disabled = true;
 
   try {
-    const [osm, vw] = await Promise.allSettled([
+    // 전국 검색은 개수가 정해져 있어 흔한 이름(매봉 등)은 가까운 곳이 빠질 수 있음 → 보고 있는 지도 주변(15 km 이상)도 함께 찾음
+    const center = map.getCenter();
+    const b = map.getBounds();
+    const area = map.getZoom() < 9 ? null   // 전국이 보일 만큼 축소했으면 주변이 따로 없음
+      : areaAround([center, { lat: b.getSouth(), lng: b.getWest() }, { lat: b.getNorth(), lng: b.getEast() }], 15);
+    const none = Promise.resolve([]);
+    const [osmNear, osmAll, vwNear, vwAll] = await Promise.allSettled([
+      area ? osmSearch(q, { limit: 10, area, signal: ctrl.signal }) : none,
       osmSearch(q, { limit: 10, signal: ctrl.signal }),
+      area ? vworldSearch(q, { size: 30, area, signal: ctrl.signal }) : none,
       vworldSearch(q, { size: 30, signal: ctrl.signal }),
     ]);
+    // 주변·전국 중 하나라도 결과가 있거나 전국 검색이 됐으면 성공
+    const merge = (near, all) => {
+      const value = [...(near.value || []), ...(all.value || [])];
+      return all.status === 'rejected' && !value.length ? all : { status: 'fulfilled', value };
+    };
+    const osm = merge(osmNear, osmAll), vw = merge(vwNear, vwAll);
+    for (const it of [...(osm.value || []), ...(vw.value || [])]) it.dist = haversine(center, it);
+    const key = placeKey(q);
+    const exact = it => (placeKey(it.name) === key ? 1 : 0);
     if (ctrl.signal.aborted) throw new DOMException('취소', 'AbortError');
     if (osm.status === 'rejected' && vw.status === 'rejected') throw osm.reason;
 
-    const osmItems = osm.status === 'fulfilled' ? dedupePlaces([...osm.value].sort((a, b) => b.rank - a.rank)) : [];
-    // 브이월드는 전국 결과가 많아서 지금 보고 있는 지도 가운데에서 가까운 순으로 10개
-    const center = map.getCenter();
-    const vwItems = vw.status === 'fulfilled'
-      ? dedupePlaces([...vw.value].sort((a, b) => haversine(center, a) - haversine(center, b)), 200, osmItems).slice(0, 10)
+    // OpenStreetMap: 산·봉우리 먼저, 그다음 이름이 똑같은 곳, 그다음 가까운 순
+    const osmItems = osm.status === 'fulfilled'
+      ? dedupePlaces([...osm.value].sort((a, b) => b.rank - a.rank || exact(b) - exact(a) || a.dist - b.dist)).slice(0, 12)
       : [];
+    // 브이월드는 결과가 많아서 지도 가운데에서 가까운 순으로 10개
+    // + 이름이 똑같은 산·자연지명은 멀어도 3개까지 끝에 덧붙임 (한라산 → 주변 식당만 나오지 않게)
+    const vwSorted = vw.status === 'fulfilled'
+      ? dedupePlaces([...vw.value].sort((a, b) => a.dist - b.dist), 200, osmItems) : [];
+    const vwItems = [...vwSorted.slice(0, 10), ...vwSorted.slice(10).filter(it => it.natural && exact(it)).slice(0, 3)];
     renderSearchResults([
-      { title: '🌍 OpenStreetMap — 산·봉우리·길', items: osmItems, failed: osm.status === 'rejected' },
-      { title: '🇰🇷 브이월드 — 국내 지명·정류장·건물 (지도 가운데에서 가까운 순)', items: vwItems, failed: vw.status === 'rejected' },
+      { title: '🌍 OpenStreetMap — 산·봉우리 먼저, 가까운 순', items: osmItems, failed: osm.status === 'rejected' },
+      { title: '🇰🇷 브이월드 — 국내 지명·정류장·건물, 가까운 순', items: vwItems, failed: vw.status === 'rejected' },
     ]);
   } catch (e) {
     if (e.name === 'AbortError' && !_timedOut) return; // 새 검색으로 인한 취소 — 무시
@@ -2849,7 +2869,7 @@ function renderSearchResults(groups) {
         <span class="result-icon">${icon}</span>
         <div class="result-text">
           <div class="result-name">${hl}</div>
-          <div class="result-region">${htmlEsc(item.region)}</div>
+          <div class="result-region" title="거리는 지도 가운데에서 잰 직선 거리">${htmlEsc([distFmt(item.dist), item.region].filter(Boolean).join(' · '))}</div>
         </div>
         <span class="result-type">${htmlEsc(item.typeLabel)}</span>`;
       mainDiv.addEventListener('click', () => viewSearchResult(lat, lng, name));
