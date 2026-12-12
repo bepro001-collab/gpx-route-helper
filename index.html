@@ -208,7 +208,9 @@
     }
     .place-name-input::placeholder { font-weight: 400; color: #b0b4ba; }
     .place-name-input:focus { outline: none; border-color: #3b82f6; }
-    .name-find-btn { font-size: 11px; padding: 3px 8px; }
+    /* 🔎 찾기는 엑셀에서 좌표를 못 찾은 칸에만 (평소 장소 찾기는 맨 위 검색) */
+    .name-find-btn { display: none; font-size: 11px; padding: 3px 8px; }
+    .name-row.need-find .name-find-btn { display: block; }
     .name-cands {
       display: none; border: 1px solid #e0e7ff; border-radius: 8px;
       background: #fafbff; overflow: hidden;
@@ -731,7 +733,7 @@
     <div class="place-name" id="start-name-label"></div>
     <div class="name-row">
       <input type="text" class="place-name-input" id="start-name" maxlength="60" placeholder="장소명 (선택)"
-        oninput="onNameTyped('start', this.value)" onkeydown="if(event.key==='Enter'&&!event.isComposing){event.preventDefault();findCoordsForName('start')}">
+        oninput="onNameTyped('start', this.value)" onkeydown="onNameKey(event, 'start')">
       <button class="set-btn name-find-btn" onclick="findCoordsForName('start')" title="이 이름으로 위치 후보 찾기 (OpenStreetMap · 브이월드)">🔎 찾기</button>
     </div>
     <div class="name-cands" id="start-cands"></div>
@@ -764,7 +766,7 @@
     <div class="place-name" id="goal-name-label"></div>
     <div class="name-row">
       <input type="text" class="place-name-input" id="goal-name" maxlength="60" placeholder="장소명 (선택)"
-        oninput="onNameTyped('end', this.value)" onkeydown="if(event.key==='Enter'&&!event.isComposing){event.preventDefault();findCoordsForName('end')}">
+        oninput="onNameTyped('end', this.value)" onkeydown="onNameKey(event, 'end')">
       <button class="set-btn name-find-btn" onclick="findCoordsForName('end')" title="이 이름으로 위치 후보 찾기 (OpenStreetMap · 브이월드)">🔎 찾기</button>
     </div>
     <div class="name-cands" id="goal-cands"></div>
@@ -1384,6 +1386,7 @@ function applyPickedCoord(type, latlng) {
 // 출발·도착 마커
 // ──────────────────────────────────────────
 function placeEndpointMarker(type, latlng) {
+  closeCands(type);   // 위치가 정해지면 후보 목록·안내는 닫음
   const isStart = type === 'start';
   const icon = makeCircleIcon(isStart ? '#22c55e' : '#ef4444', isStart ? 'S' : 'E', 13);
   if (isStart) {
@@ -1441,6 +1444,22 @@ function onNameTyped(type, value) {
   storePlaceName(type, value);
   onCoordInput();
   if (routeFromFind && $el['leg-card'].style.display !== 'none') renderLegTable();
+}
+// 장소명 칸의 「🔎 찾기」 보이기·숨기기
+function setNeedFind(type, on) {
+  nameInput(type)?.closest('.name-row').classList.toggle('need-find', on);
+}
+// 장소명 칸에서 Enter: 「🔎 찾기」가 보이는 칸이면 찾고, 아니면 이름만 정함 (위치가 비어 있으면 정하는 방법 안내)
+function onNameKey(e, type) {
+  if (e.key !== 'Enter' || e.isComposing) return;
+  e.preventDefault();
+  if (e.target.closest('.name-row').classList.contains('need-find')) { findCoordsForName(type); return; }
+  const coords = e.target.closest('.card').querySelectorAll('.coord-row input');
+  if (e.target.value.trim() && ![...coords].every(i => i.value))
+    showCandsMessage(type, type.startsWith('wp-')
+      ? '위치는 이 칸의 「🖱 지도 선택」으로 정해 주세요. 맨 위 「산 · 장소 검색」의 「경유지」 버튼은 새 경유지를 추가합니다.'
+      : '위치는 맨 위 「산 · 장소 검색」이나 이 칸의 「🖱 지도 선택」으로 정해 주세요.');
+  else e.target.blur();
 }
 function refreshMarkerTooltip(type) {
   let m, label;
@@ -1611,7 +1630,7 @@ function addWaypoint(latlng = null) {
     <div class="place-name" id="wp-name-label-${id}"></div>
     <div class="name-row">
       <input type="text" class="place-name-input" id="wp-name-${id}" maxlength="60" placeholder="장소명 (선택)"
-        oninput="onNameTyped('wp-${id}', this.value)" onkeydown="if(event.key==='Enter'&&!event.isComposing){event.preventDefault();findCoordsForName('wp-${id}')}">
+        oninput="onNameTyped('wp-${id}', this.value)" onkeydown="onNameKey(event, 'wp-${id}')">
       <button class="set-btn name-find-btn" onclick="findCoordsForName('wp-${id}')" title="이 이름으로 위치 후보 찾기 (OpenStreetMap · 브이월드)">🔎 찾기</button>
     </div>
     <div class="name-cands" id="wp-cands-${id}"></div>
@@ -1672,6 +1691,7 @@ function moveWaypointEdge(id, dir) {
 function applyWaypointCoord(id, latlng) {
   document.getElementById(`wp-lat-${id}`).value = latlng.lat.toFixed(6);
   document.getElementById(`wp-lng-${id}`).value = latlng.lng.toFixed(6);
+  closeCands(`wp-${id}`);
   placeWaypointMarker(id, latlng);
   onCoordInput();
 }
@@ -2427,6 +2447,7 @@ function resetAll() {
   if (hoverRouteMarker) { map.removeLayer(hoverRouteMarker); hoverRouteMarker = null; }
   [...wpIds].forEach(id => removeWaypoint(id));
   setPlaceName('start', ''); setPlaceName('end', '');
+  setNeedFind('start', false); setNeedFind('end', false);
   closeCands('start'); closeCands('end');
   showExcelStatus('');
   routePoints = [];
@@ -3851,12 +3872,15 @@ function applyExcelStops(stops) {
   const start = stops[0], end = stops.at(-1);
   if (has(start)) applyPickedCoord('start', L.latLng(start.lat, start.lng));
   setPlaceName('start', start.name);
+  setNeedFind('start', !has(start));
   stops.slice(1, -1).forEach(w => {
     addWaypoint(has(w) ? L.latLng(w.lat, w.lng) : null);
     setPlaceName(`wp-${wpIds.at(-1)}`, w.name);
+    setNeedFind(`wp-${wpIds.at(-1)}`, !has(w));
   });
   if (has(end)) applyPickedCoord('end', L.latLng(end.lat, end.lng));
   setPlaceName('end', end.name);
+  setNeedFind('end', !has(end));
   onCoordInput();
   showResetBtn();
   const pts = stops.filter(has);
