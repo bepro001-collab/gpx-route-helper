@@ -1211,9 +1211,9 @@ function setToggleLabel() {
 }
 
 // 휴대폰: 메뉴 서랍 닫기 (지도를 봐야 하는 동작 뒤에 호출)
-// 경로 전체 보기 여백: 휴대폰은 위쪽 버튼과 아래쪽 고도 차트·정보 바를 피해서 맞춤
+// 경로 전체 보기 여백: 아래쪽 고도 차트·정보 바(휴대폰은 위쪽 버튼도)를 피해서 맞춤
 function routeFitOptions() {
-  if (!isPhone()) return { padding: [60, 60] };
+  if (!isPhone()) return { paddingTopLeft: [60, 60], paddingBottomRight: [60, Math.min(260, Math.round(window.innerHeight * 0.45))] };
   const bottom = window.innerHeight <= 500 ? 120 : 290;   // 가로 화면은 차트가 숨겨져 정보 바만
   return { paddingTopLeft: [24, 70], paddingBottomRight: [24, bottom] };
 }
