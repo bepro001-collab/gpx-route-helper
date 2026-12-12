@@ -345,38 +345,13 @@
     .btn-success { background: linear-gradient(135deg,#22c55e,#16a34a); color:#fff; }
     .btn-outline { background: transparent; border: 1px solid #dde1e7; color: #555; font-size: 12px; }
 
-    /* 🚌 대중교통 길찾기 창 (카카오맵 링크) */
-    #transit-overlay {
-      display: none; position: fixed; inset: 0;
-      background: rgba(0,0,0,.45); z-index: 9999;
-      align-items: center; justify-content: center;
-    }
-    #transit-overlay.open { display: flex; }
-    #transit-modal {
-      background: #fff; border-radius: 14px; padding: 20px 20px 16px; box-sizing: border-box;
-      width: 380px; max-width: 92vw; max-height: 90vh; overflow-y: auto;
-      box-shadow: 0 8px 32px rgba(0,0,0,.22);
-      display: flex; flex-direction: column; gap: 10px; font-size: 13px; color: #333; line-height: 1.5;
-    }
-    #transit-modal h3 { margin: 0; font-size: 15px; color: #1a1a1a; }
-    #transit-modal button { cursor: pointer; font-family: inherit; }
-    .tr-label { font-size: 12px; font-weight: 700; color: #555; }
-    .tr-box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
-    .tr-row { display: flex; gap: 6px; }
-    #transit-input { flex: 1; min-width: 0; padding: 8px 10px; border: 1px solid #dde1e7; border-radius: 8px; font-size: 13px; }
-    .tr-row button { flex-shrink: 0; padding: 8px 12px; border-radius: 8px; border: 1px solid #dde1e7; background: #fff; color: #444; font-size: 12px; font-weight: 600; }
-    #transit-cands { display: none; flex-direction: column; gap: 4px; max-height: 170px; overflow-y: auto; }
-    #transit-cands button { text-align: left; padding: 7px 9px; border-radius: 8px; border: 1px solid #e2e8f0; background: #fff; font-size: 12px; color: #333; }
-    #transit-cands button small { display: block; color: #888; font-size: 10px; }
-    #transit-base { font-size: 12px; color: #166534; overflow-wrap: anywhere; }
-    #transit-base.empty { color: #888; }
+    /* 🚌 대중교통 구간 목록 (카카오맵 링크) */
     .tr-links { display: flex; flex-direction: column; gap: 6px; }
     .tr-links a { display: block; padding: 9px 12px; border-radius: 10px; background: #fee500; color: #191600; text-decoration: none; font-weight: 700; }
     .tr-links a:hover { background: #fdd800; }
     .tr-links a small { display: block; font-weight: 400; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .tr-links a.off { background: #f1f5f9; color: #94a3b8; pointer-events: none; }
     .tr-tip { margin: 0; font-size: 11px; color: #777; }
-    #transit-close { align-self: flex-end; padding: 8px 16px; border-radius: 8px; border: none; background: #f1f5f9; color: #555; font-size: 13px; font-weight: 600; }
 
     /* GPX 파일명 모달 */
     #gpx-modal-overlay {
@@ -493,7 +468,7 @@
     #reset-btn:hover { background: #f7f8fa; }
 
     /* GPX 불러오기 버튼 */
-    #gpx-import-btn, #gmaps-btn, #gearth-btn, #gps-btn, #transit-btn {
+    #gpx-import-btn, #gmaps-btn, #gearth-btn, #gps-btn {
       background: #fff; border: 1px solid #dde1e7;
       border-radius: 20px; padding: 7px 16px;
       font-size: 12px; font-weight: 600; cursor: pointer;
@@ -504,7 +479,6 @@
     #gpx-import-btn:hover { background: #f0fdf4; border-color: #86efac; color: #15803d; }
     #gmaps-btn:hover      { background: #eff6ff; border-color: #93c5fd; color: #1d4ed8; }
     #gearth-btn:hover     { background: #ecfeff; border-color: #67e8f9; color: #0e7490; }
-    #transit-btn:hover    { background: #fefce8; border-color: #fde047; color: #854d0e; }
     #gps-btn:hover        { background: #eff6ff; border-color: #93c5fd; color: #1d4ed8; }
     #gps-btn.on           { background: #2563eb; border-color: #2563eb; color: #fff; }
     /* 내 위치 진행 정보 카드 */
@@ -666,7 +640,7 @@
 
       /* 오른쪽 위 버튼: 작게 */
       #map-top-right { top: max(12px, env(safe-area-inset-top)); right: 10px; gap: 6px; }
-      #reset-btn, #gpx-import-btn, #gmaps-btn, #gearth-btn, #gps-btn, #transit-btn { padding: 7px 11px; font-size: 11px; }
+      #reset-btn, #gpx-import-btn, #gmaps-btn, #gearth-btn, #gps-btn { padding: 7px 11px; font-size: 11px; }
       #gps-status { max-width: 150px; }
 
       /* 안내 문구: 잠깐 뜨는 문구라 맨 위에 버튼보다 앞에 표시 */
@@ -695,7 +669,7 @@
       .rib-val { font-size: 13px; }
 
       /* 입력칸 글자 16px: 아이폰에서 탭할 때 화면이 확대되는 것 방지 */
-      #sidebar input, #gpx-modal-input, #transit-input { font-size: 16px; }
+      #sidebar input, #gpx-modal-input { font-size: 16px; }
       /* 최근 검색어: 손가락으로 누르기 쉽게 */
       .hist-q { padding: 10px 8px; font-size: 14px; }
       .hist-del { padding: 10px 12px; font-size: 14px; }
@@ -907,7 +881,6 @@
     <button id="gpx-import-btn" onclick="document.getElementById('gpx-file-input').click()">📂 GPX 불러오기</button>
     <button id="gmaps-btn" title="지금 보이는 지도 영역을 구글 지도 새 탭에서 엽니다" onclick="openInGoogleMaps()">🌐 구글 지도에서 보기</button>
     <button id="gearth-btn" title="구글 어스(웹)를 새 탭에서 엽니다 · 경로가 있으면 경로 파일(KML)을 함께 받고 여는 방법을 안내합니다" onclick="openInGoogleEarth()">🌍 구글 어스에서 보기</button>
-    <button id="transit-btn" title="들머리 가기·집에 가기 대중교통 길찾기를 카카오맵 새 탭에서 엽니다" onclick="openTransit()">🚌 대중교통</button>
     <button id="gps-btn" title="내 현재 위치를 지도에 표시합니다 (다시 누르면 끄기)" onclick="toggleGps()">📍 내 위치</button>
     <div id="gps-status"></div>
     <input type="file" id="gpx-file-input" accept=".gpx" style="display:none" onchange="loadGpxFile(this)">
@@ -994,27 +967,6 @@
       <button id="gpx-modal-cancel" onclick="closeGpxModal()">취소</button>
       <button id="gpx-modal-confirm" onclick="confirmGpxDownload()">저장</button>
     </div>
-  </div>
-</div>
-
-<!-- 🚌 대중교통 길찾기 (카카오맵 새 탭) -->
-<div id="transit-overlay" onclick="if(event.target===this)closeTransit()">
-  <div id="transit-modal" role="dialog" aria-labelledby="transit-title">
-    <h3 id="transit-title">🚌 카카오맵 대중교통 길찾기</h3>
-    <div class="tr-box">
-      <span class="tr-label">집 또는 오갈 곳</span>
-      <div class="tr-row">
-        <input type="text" id="transit-input" placeholder="역·장소 이름 (예: 사당역)" maxlength="60" aria-label="집 또는 오갈 곳"
-          onkeydown="if(event.key==='Enter' && !event.isComposing) searchTransitBase()">
-        <button id="transit-find" onclick="searchTransitBase()">찾기</button>
-      </div>
-      <div id="transit-cands"></div>
-      <div class="tr-row"><button id="transit-gps" onclick="useGpsForTransit()">📍 내 위치로 하기</button></div>
-      <div id="transit-base" role="status"></div>
-    </div>
-    <div id="transit-links" class="tr-links"></div>
-    <p class="tr-tip">누르면 카카오맵이 새 탭에서 열리고, 두 곳의 이름과 좌표가 카카오맵에 전달됩니다. 경유지는 넣을 수 없고, 정류장에서 먼 산속 지점은 경로가 안 나올 수 있습니다.</p>
-    <button id="transit-close" onclick="closeTransit()">닫기</button>
   </div>
 </div>
 
@@ -3333,7 +3285,6 @@ function drawElevChart(points) {
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
     if ($el['gpx-modal-overlay']?.classList.contains('open')) { closeGpxModal(); return; } // 모달 우선
-    if (document.getElementById('transit-overlay').classList.contains('open')) { closeTransit(); return; }
     const ge = document.getElementById('ge-modal-overlay');
     if (ge?.classList.contains('open')) { closeEarthModal(); return; }
     if (pickMode)  { clearPickMode(); }           // 지도 클릭 선택 모드 취소
@@ -4110,29 +4061,18 @@ async function downloadExcelTemplate() {
 // ──────────────────────────────────────────
 // 🚌 대중교통 길찾기 — 카카오맵 공식 길찾기 링크(/link/by/traffic)를 새 탭으로 엶 (키·비용 없음, 경유지 불가)
 // ──────────────────────────────────────────
-let transitBase = null, transitSeq = 0;   // 집·오갈 곳 { name, lat, lng, gps } / 늦게 온 검색·위치 결과를 버리는 번호
-const trEl = id => document.getElementById('transit-' + id);
+try { localStorage.removeItem('transit_base'); } catch {}   // v1.25~1.26에서 저장한 「집·오갈 곳」 지우기
 
-// 지점 칸의 출발지·도착지 (비어 있으면 불러온 GPX의 처음·끝)
-function transitEnd(which) {
-  const p = which === 'start' ? 'start' : 'goal';
-  const lat = parseFloat($el[p + '-lat'].value), lng = parseFloat($el[p + '-lng'].value);
-  const label = which === 'start' ? '출발지' : '도착지';
-  if (isFinite(lat) && isFinite(lng)) return { name: placeNames[which] || label, lat, lng };
-  const r = which === 'start' ? routePoints[0] : routePoints[routePoints.length - 1];
-  return r ? { name: placeNames[which] || label, lat: r.lat, lng: r.lng } : null;
-}
 function kakaoTransitUrl(a, b) {
   // 이름의 쉼표·빗금은 링크 구분자와 겹치므로 공백으로
   const part = p => encodeURIComponent(String(p.name).replace(/[,\/\\?#%]+/g, ' ').trim() || '지점')
                     + `,${(+p.lat).toFixed(6)},${(+p.lng).toFixed(6)}`;
   return `https://map.kakao.com/link/by/traffic/${part(a)}/${part(b)}`;
 }
-// 길찾기 링크 한 줄 (두 곳이 다 있고 100 m 넘게 떨어져 있을 때만 눌림)
-function transitLink(title, a, z, missing = '') {
-  const same = a && z && haversine(a, z) < 100;
-  const ok = a && z && !same;
-  const sub = same ? '두 곳이 같은 곳입니다' : ok ? `${a.name} → ${z.name}` : missing;
+// 길찾기 링크 한 줄 (100 m 넘게 떨어져 있을 때만 눌림)
+function transitLink(title, a, z) {
+  const ok = haversine(a, z) >= 100;
+  const sub = ok ? `${a.name} → ${z.name}` : '두 곳이 같은 곳입니다';
   return `<a ${ok ? `href="${htmlEsc(kakaoTransitUrl(a, z))}" target="_blank" rel="noopener noreferrer" onclick="track('kakao-transit', '대중교통 길찾기')"`
                   : 'class="off" aria-disabled="true"'}>${title}<small>${htmlEsc(sub)}</small></a>`;
 }
@@ -4168,92 +4108,6 @@ function updateTransitMenu() {
   rows.push(transitLink('전체 (경유지 제외)', stops[0], stops[stops.length - 1]));
   document.getElementById('tmenu-links').innerHTML = rows.join('');
 }
-function renderTransit() {
-  const s = transitEnd('start'), g = transitEnd('end'), b = transitBase;
-  trEl('base').textContent = b ? `✅ ${b.name}` : '장소를 찾거나 「내 위치로 하기」를 눌러 주세요';
-  trEl('base').classList.toggle('empty', !b);
-  const rows = [
-    ['🥾 출발지(들머리)로 가기', b, s], ['🏠 도착지(날머리)에서 돌아오기', g, b],
-    ['🚗 도착지 → 출발지 (차 세워 둔 곳으로)', g, s], ['🚌 출발지 → 도착지', s, g],
-  ];
-  trEl('links').innerHTML = rows.map(([title, a, z], i) => {
-    const missing = [!s && i !== 1 && '출발지', !g && i !== 0 && '도착지', !b && i < 2 && '집 또는 오갈 곳'].filter(Boolean).join(', ') + ' 필요';
-    return transitLink(title, a, z, missing);
-  }).join('');
-}
-function openTransit() {
-  if (transitBase?.gps) transitBase = null;   // 전에 잡은 내 위치는 지금과 다를 수 있음
-  if (!transitBase) try {   // 지난번에 고른 곳 (이 기기에만 저장, 내 위치는 저장하지 않음)
-    const v = JSON.parse(localStorage.getItem('transit_base') || 'null');
-    if (v && isFinite(v.lat) && isFinite(v.lng)) transitBase = { name: String(v.name), lat: +v.lat, lng: +v.lng };
-  } catch {}
-  closeMobileMenu();
-  renderTransit();
-  trEl('overlay').classList.add('open');
-}
-function closeTransit() {
-  transitSeq++;
-  trEl('overlay').classList.remove('open');
-  showTransitCands('');
-  trEl('find').disabled = trEl('gps').disabled = false;
-  trEl('gps').textContent = '📍 내 위치로 하기';
-}
-function showTransitCands(msg, items = []) {
-  const box = trEl('cands');
-  box.textContent = msg;
-  for (const it of items) {
-    const btn = document.createElement('button');
-    btn.innerHTML = `${htmlEsc(it.name)}<small>${htmlEsc([it.typeLabel, it.region].filter(Boolean).join(' · '))}</small>`;
-    btn.onclick = () => {
-      transitSeq++;
-      transitBase = { name: it.name, lat: it.lat, lng: it.lng };
-      try { localStorage.setItem('transit_base', JSON.stringify(transitBase)); } catch {}
-      trEl('input').value = '';
-      showTransitCands(''); renderTransit();
-    };
-    box.appendChild(btn);
-  }
-  box.style.display = msg || items.length ? 'flex' : 'none';
-}
-async function searchTransitBase() {
-  const q = trEl('input').value.trim();
-  if (!q || trEl('find').disabled) return;
-  const seq = ++transitSeq;
-  trEl('find').disabled = true;
-  showTransitCands('찾는 중…');
-  try {
-    const c = map.getCenter(), key = placeKey(q);
-    const exact = it => (placeKey(it.name) === key ? 1 : 0);
-    const list = dedupePlaces((await lookupPlace(q))
-      .sort((a, b) => exact(b) - exact(a) || haversine(c, a) - haversine(c, b))).slice(0, 10);
-    if (seq === transitSeq) showTransitCands(list.length ? '' : '찾은 곳이 없습니다. 가까운 역 이름으로 찾아 보세요.', list);
-  } catch {
-    if (seq === transitSeq) showTransitCands('검색하지 못했습니다. 잠시 뒤 다시 시도해 주세요.');
-  } finally {
-    if (seq === transitSeq) trEl('find').disabled = false;
-  }
-}
-// 위치를 먼저 받아 두고 링크를 누르게 함 (위치를 기다린 뒤 새 탭을 열면 팝업으로 차단됨)
-function useGpsForTransit() {
-  if (!navigator.geolocation) { showTransitCands('이 브라우저는 위치 기능을 지원하지 않습니다.'); return; }
-  const seq = ++transitSeq, btn = trEl('gps');
-  trEl('find').disabled = false;
-  showTransitCands('');
-  btn.disabled = true; btn.textContent = '📍 위치 찾는 중…';
-  const done = () => { btn.disabled = false; btn.textContent = '📍 내 위치로 하기'; };
-  navigator.geolocation.getCurrentPosition(pos => {
-    if (seq !== transitSeq) return done();
-    done();
-    transitBase = { name: '내 위치', lat: pos.coords.latitude, lng: pos.coords.longitude, gps: true };
-    renderTransit();
-  }, err => {
-    done();
-    if (seq === transitSeq) showTransitCands(err.code === 1
-      ? '위치 권한이 거부됐습니다. 브라우저 설정에서 위치를 허용하거나 장소 이름으로 찾아 주세요.'
-      : '현재 위치를 가져오지 못했습니다. 장소 이름으로 찾아 주세요.');
-  }, { enableHighAccuracy: true, maximumAge: 60000, timeout: 15000 });
-}
-
 // ──────────────────────────────────────────
 // 내 위치 (GPS)
 // ──────────────────────────────────────────
