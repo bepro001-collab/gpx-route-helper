@@ -370,11 +370,11 @@
     #transit-cands button small { display: block; color: #888; font-size: 10px; }
     #transit-base { font-size: 12px; color: #166534; overflow-wrap: anywhere; }
     #transit-base.empty { color: #888; }
-    #transit-links { display: flex; flex-direction: column; gap: 6px; }
-    #transit-links a { display: block; padding: 9px 12px; border-radius: 10px; background: #fee500; color: #191600; text-decoration: none; font-weight: 700; }
-    #transit-links a:hover { background: #fdd800; }
-    #transit-links a small { display: block; font-weight: 400; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    #transit-links a.off { background: #f1f5f9; color: #94a3b8; pointer-events: none; }
+    .tr-links { display: flex; flex-direction: column; gap: 6px; }
+    .tr-links a { display: block; padding: 9px 12px; border-radius: 10px; background: #fee500; color: #191600; text-decoration: none; font-weight: 700; }
+    .tr-links a:hover { background: #fdd800; }
+    .tr-links a small { display: block; font-weight: 400; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .tr-links a.off { background: #f1f5f9; color: #94a3b8; pointer-events: none; }
     .tr-tip { margin: 0; font-size: 11px; color: #777; }
     #transit-close { align-self: flex-end; padding: 8px 16px; border-radius: 8px; border: none; background: #f1f5f9; color: #555; font-size: 13px; font-weight: 600; }
 
@@ -854,6 +854,14 @@
     <div id="alt-note"></div>
   </div>
 
+  <!-- 🚌 위 지점들로 대중교통 찾기 (카카오맵 새 탭) -->
+  <button class="btn btn-alt" id="tmenu-btn" onclick="searchTransitFromMenu()" disabled title="위에서 정한 출발지·경유지·도착지의 대중교통 길찾기를 카카오맵 새 탭에서 엽니다">🚌 대중교통으로 찾기</button>
+  <div class="card" id="tmenu-card" style="display:none">
+    <div class="card-title"><span class="marker-label">🚌 구간을 고르면 카카오맵이 열립니다</span></div>
+    <div id="tmenu-links" class="tr-links" style="margin-top:8px"></div>
+    <p class="tr-tip" style="margin-top:8px">카카오맵 대중교통은 경유지를 넣을 수 없어 구간별로 나눴습니다. 누른 구간의 이름과 좌표가 카카오맵에 전달됩니다.</p>
+  </div>
+
   <!-- 구간별 정보 (경유지가 있을 때) -->
   <div class="card" id="leg-card" style="display:none">
     <div class="card-title"><span class="marker-label">📊 구간별 정보</span></div>
@@ -1004,7 +1012,7 @@
       <div class="tr-row"><button id="transit-gps" onclick="useGpsForTransit()">📍 내 위치로 하기</button></div>
       <div id="transit-base" role="status"></div>
     </div>
-    <div id="transit-links"></div>
+    <div id="transit-links" class="tr-links"></div>
     <p class="tr-tip">누르면 카카오맵이 새 탭에서 열리고, 두 곳의 이름과 좌표가 카카오맵에 전달됩니다. 경유지는 넣을 수 없고, 정류장에서 먼 산속 지점은 경로가 안 나올 수 있습니다.</p>
     <button id="transit-close" onclick="closeTransit()">닫기</button>
   </div>
@@ -1481,6 +1489,7 @@ function storePlaceName(type, name) {
     const id = +type.slice(3);
     if (name) wpNames[id] = name; else delete wpNames[id];
   } else placeNames[type] = name;
+  updateTransitMenu();   // 구간 목록이 열려 있으면 새 이름으로
   const label = document.getElementById(type.startsWith('wp-')
     ? `wp-name-label-${+type.slice(3)}` : (type === 'start' ? 'start-name-label' : 'goal-name-label'));
   if (label) label.textContent = name ? '📍 ' + name : '';
@@ -1838,6 +1847,7 @@ function onCoordInput() {
   if (altCands.length && stopsKey(getRouteStops()) !== altKey) clearAlts();   // 지점이 바뀌면 옛 후보는 지움
   $el['share-btn'].disabled = !(hasEndpoints && wpOk);
   $el['xlsx-btn'].disabled = !collectStopsForSheet().length;
+  updateTransitMenu();
   if (routeFromFind) renderLegTable();   // 지점이 바뀌면 옛 경로의 구간표는 숨김 (다시 찾으면 나타남)
 }
 
@@ -2518,6 +2528,8 @@ function resetAll() {
   $el['rib-diff'].textContent = '-';
   $el['rib-diff'].className   = 'rib-val';
   setDownloadEnabled(false);
+  document.getElementById('tmenu-card').style.display = 'none';
+  updateTransitMenu();
   $el['find-btn'].disabled         = true;
   $el['share-btn'].disabled        = true;
   $el['xlsx-btn'].disabled         = true;
@@ -4116,6 +4128,46 @@ function kakaoTransitUrl(a, b) {
                     + `,${(+p.lat).toFixed(6)},${(+p.lng).toFixed(6)}`;
   return `https://map.kakao.com/link/by/traffic/${part(a)}/${part(b)}`;
 }
+// 길찾기 링크 한 줄 (두 곳이 다 있고 100 m 넘게 떨어져 있을 때만 눌림)
+function transitLink(title, a, z, missing = '') {
+  const same = a && z && haversine(a, z) < 100;
+  const ok = a && z && !same;
+  const sub = same ? '두 곳이 같은 곳입니다' : ok ? `${a.name} → ${z.name}` : missing;
+  return `<a ${ok ? `href="${htmlEsc(kakaoTransitUrl(a, z))}" target="_blank" rel="noopener noreferrer" onclick="track('kakao-transit', '대중교통 길찾기')"`
+                  : 'class="off" aria-disabled="true"'}>${title}<small>${htmlEsc(sub)}</small></a>`;
+}
+// 왼쪽 메뉴 「대중교통으로 찾기」 — 경유지가 없으면 바로 열고, 있으면 구간 목록을 펼침
+function searchTransitFromMenu() {
+  const stops = getRouteStops();
+  const card = document.getElementById('tmenu-card');
+  if (stops.length > 2) {
+    const open = card.style.display === 'none';
+    card.style.display = open ? 'block' : 'none';
+    updateTransitMenu();
+    if (open) card.scrollIntoView({ block: 'nearest' });
+    return;
+  }
+  const [a, z] = stops;
+  if (haversine(a, z) < 100) { showHint('출발지와 도착지가 같은 곳입니다'); setTimeout(hideHint, 3500); return; }
+  track('kakao-transit', '대중교통 길찾기');
+  window.open(kakaoTransitUrl(a, z), '_blank', 'noopener,noreferrer');
+}
+// 지점이나 이름이 바뀔 때마다 버튼과 (열려 있으면) 구간 목록을 맞춤
+function updateTransitMenu() {
+  const btn = document.getElementById('tmenu-btn'), card = document.getElementById('tmenu-card');
+  const coordsOk = ['start-lat', 'start-lng', 'goal-lat', 'goal-lng'].every(id => $el[id].value);
+  const wpOk = wpIds.every(id => {   // 이름만 있거나 좌표가 반만 있는 경유지가 있으면 구간이 빠지므로 막음
+    const la = document.getElementById(`wp-lat-${id}`)?.value, ln = document.getElementById(`wp-lng-${id}`)?.value;
+    return (la && ln) || (!la && !ln && !wpNames[id]);
+  });
+  btn.disabled = !(coordsOk && wpOk);
+  const stops = btn.disabled ? [] : getRouteStops();
+  if (stops.length < 3) card.style.display = 'none';
+  if (card.style.display === 'none') return;
+  const rows = stops.slice(1).map((z, i) => transitLink(`${i + 1}구간`, stops[i], z));
+  rows.push(transitLink('전체 (경유지 제외)', stops[0], stops[stops.length - 1]));
+  document.getElementById('tmenu-links').innerHTML = rows.join('');
+}
 function renderTransit() {
   const s = transitEnd('start'), g = transitEnd('end'), b = transitBase;
   trEl('base').textContent = b ? `✅ ${b.name}` : '장소를 찾거나 「내 위치로 하기」를 눌러 주세요';
@@ -4125,12 +4177,8 @@ function renderTransit() {
     ['🚗 도착지 → 출발지 (차 세워 둔 곳으로)', g, s], ['🚌 출발지 → 도착지', s, g],
   ];
   trEl('links').innerHTML = rows.map(([title, a, z], i) => {
-    const same = a && z && haversine(a, z) < 100;
-    const ok = a && z && !same;
-    const sub = same ? '두 곳이 같은 곳입니다' : ok ? `${a.name} → ${z.name}`
-      : [!s && i !== 1 && '출발지', !g && i !== 0 && '도착지', !b && i < 2 && '집 또는 오갈 곳'].filter(Boolean).join(', ') + ' 필요';
-    return `<a ${ok ? `href="${htmlEsc(kakaoTransitUrl(a, z))}" target="_blank" rel="noopener noreferrer" onclick="track('kakao-transit', '대중교통 길찾기')"`
-                    : 'class="off" aria-disabled="true"'}>${title}<small>${htmlEsc(sub)}</small></a>`;
+    const missing = [!s && i !== 1 && '출발지', !g && i !== 0 && '도착지', !b && i < 2 && '집 또는 오갈 곳'].filter(Boolean).join(', ') + ' 필요';
+    return transitLink(title, a, z, missing);
   }).join('');
 }
 function openTransit() {
