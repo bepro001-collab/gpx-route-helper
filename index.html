@@ -396,6 +396,20 @@
     #gpx-modal-confirm:hover { opacity: .9; }
 
     /* 경로 계산 엔진 안내 (경로 찾기 버튼 아래) */
+    /* 🚦 자동차 실시간 교통 (카카오모빌리티) — 「자동차」를 골랐을 때만 보임 */
+    #kakao-box { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; padding: 9px 10px;
+      border: 1px solid #fde68a; border-radius: 8px; background: #fffbeb; }
+    #kakao-box[hidden] { display: none; }
+    #kakao-box .kakao-on { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: #92400e; cursor: pointer; }
+    #kakao-key-input { width: 100%; padding: 6px 8px; border: 1px solid #fcd34d; border-radius: 7px; background: #fffef7;
+      font-size: 11px; font-family: monospace; outline: none; }
+    #kakao-key-input:focus { border-color: #f59e0b; }
+    #kakao-box small { font-size: 10px; color: #78716c; line-height: 1.5; }
+    #kakao-box a { color: #d97706; }
+    .traffic-title { font-size: 11px; font-weight: 600; color: #374151; margin-bottom: 6px; }
+    .traffic-bar { display: flex; height: 12px; border-radius: 6px; overflow: hidden; background: #e5e7eb; }
+    .traffic-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 7px; font-size: 11px; color: #4b5563; }
+    .traffic-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 4px; }
     #engine-note { display: none; font-size: 11px; color: #6b7280; text-align: center; margin-top: -6px; }
 
     /* 에러 */
@@ -773,7 +787,16 @@
       <button class="profile-btn" data-profile="running" onclick="selectProfile(this)" title="도보 경로 + 러닝 속도(평지 1 km 약 6분)로 시간 계산">🏃 러닝</button>
       <button class="profile-btn" data-profile="cycling-regular" onclick="selectProfile(this)">🚴 자전거</button>
       <button class="profile-btn" data-profile="cycling-mountain" onclick="selectProfile(this)" title="임도·비포장 산길도 이용하는 산악자전거(MTB) 경로">🚵 산악자전거</button>
-      <button class="profile-btn" data-profile="driving-car" onclick="selectProfile(this)" title="자동차 도로 경로 · 실시간 교통은 반영하지 않음 (막히지 않을 때 기준 시간)">🚗 자동차</button>
+      <button class="profile-btn" data-profile="driving-car" onclick="selectProfile(this)" title="자동차 도로 경로 · 카카오 키를 넣으면 실시간 교통을 반영">🚗 자동차</button>
+    </div>
+    <div id="kakao-box" hidden>
+      <label class="kakao-on"><input type="checkbox" id="kakao-on" onchange="saveKakaoSettings()"> 🚦 실시간 교통 반영 (카카오)</label>
+      <input type="text" id="kakao-key-input" placeholder="카카오 REST API 키" aria-label="카카오 REST API 키" autocomplete="off" spellcheck="false" oninput="saveKakaoSettings()">
+      <small>
+        무료 발급: <a href="https://developers.kakao.com/console/app" target="_blank" rel="noopener noreferrer">카카오디벨로퍼스</a> → 앱 만들기 → <strong>REST API 키</strong> (1만 회/일 무료)<br>
+        키는 이 브라우저에만 저장되고, 경로를 찾을 때 지점 좌표와 함께 카카오로 보냅니다.<br>
+        카카오 경로는 약관 때문에 화면에만 표시하고 파일로 저장하지 않습니다.
+      </small>
     </div>
   </div>
 
@@ -989,6 +1012,18 @@ const BROUTER_PROFILES = {
   'driving-car':     'car-fast',
 };
 
+// 자동차 실시간 교통: 카카오모빌리티 길찾기 (사용자가 넣은 REST API 키로 브라우저에서 바로 호출)
+const KAKAO_NAVI = 'https://apis-navi.kakaomobility.com/v1';
+// traffic_state 코드 → 이름·색 (5는 문서에 없음)
+const TRAFFIC = {
+  1: { name: '정체',     color: '#dc2626' },
+  2: { name: '지체',     color: '#f97316' },
+  3: { name: '서행',     color: '#facc15' },
+  4: { name: '원활',     color: '#16a34a' },
+  6: { name: '통행 불가', color: '#111827' },
+  0: { name: '정보 없음', color: '#94a3b8' },
+};
+
 /** 경로 유형 레이블 (단일 정의 — openGpxModal·downloadGpx 공용) */
 const PROFILE_LABELS = {
   'foot-hiking':     '등산경로',
@@ -1070,12 +1105,13 @@ function calcDifficulty(ascent, dist) {
 /** 경로 정보 바 일괄 업데이트 */
 let routeEngineTime = false, routeIsRun = false, routeDurSec = 0;  // 구간표 시간 계산용 (자전거·자동차는 엔진 시간을 거리 비율로 나눔)
 let shownTotals = { ascent: 0, descent: 0 };   // 정보 바에 표시한 오르막·내리막 (구간표 합계를 맞추는 데 사용)
-function updateInfoBar({ dist, durText, ascent, descent, noDifficulty = false }) {
+function updateInfoBar({ dist, durText, ascent, descent, noDifficulty = false, noElevation = false }) {
   shownTotals = { ascent, descent };
   $el['rib-distance'].textContent = distFmt(dist);
   $el['rib-duration'].textContent = durText;
   $el['rib-ascent'].textContent   = '+' + Math.round(ascent) + ' m';
   $el['rib-descent'].textContent  = '-' + Math.round(descent) + ' m';
+  if (noElevation) $el['rib-ascent'].textContent = $el['rib-descent'].textContent = '-';   // 카카오 경로에는 고도가 없음
   if (noDifficulty) {   // 난이도는 걷기·자전거용 — 자동차 경로는 표시하지 않음
     $el['rib-diff'].textContent = '-';
     $el['rib-diff'].className   = 'rib-val';
@@ -1088,6 +1124,12 @@ function updateInfoBar({ dist, durText, ascent, descent, noDifficulty = false })
 
 function getApiKey() { return $el['api-key-input'].value.trim(); }
 function saveApiKey() { localStorage.setItem('ors_api_key', getApiKey()); onCoordInput(); }
+function getKakaoKey() { return $el['kakao-key-input'].value.trim(); }
+function saveKakaoSettings() {
+  localStorage.setItem('kakao_rest_key', getKakaoKey());
+  localStorage.setItem('kakao_traffic', $el['kakao-on'].checked ? '1' : '0');
+}
+const useKakao = profile => profile === 'driving-car' && $el['kakao-on'].checked && !!getKakaoKey();
 
 // ──────────────────────────────────────────
 // 구글 지도에서 보기 — 현재 지도 중심·줌·배경 종류를 그대로 새 탭으로 연다
@@ -1125,6 +1167,11 @@ function openEarthView() {
 function openInGoogleEarth() {
   track('google-earth', '구글 어스에서 보기');
   if (!routePoints.length) { openEarthView(); return; }
+  if (isKakaoRoute()) {   // 카카오 경로는 파일로 내보내지 않음 → 지금 영역만
+    openEarthView();
+    showHint('카카오 경로는 파일로 내보낼 수 없어 지금 보이는 곳만 열었습니다'); setTimeout(hideHint, 4500);
+    return;
+  }
   document.getElementById('ge-file-name').textContent = `「${defaultFileName()}.kml」`;
   document.getElementById('ge-modal-overlay').classList.add('open');
   document.querySelector('#ge-modal .ge-main').focus();
@@ -1205,10 +1252,13 @@ function initMap() {
     'engine-note','gps-btn','gps-status','share-btn','leg-card','leg-table','xlsx-btn',
     'alt-btn','alt-card','alt-list','alt-note',   // 🔀 경로 후보
     'excel-status','start-name','goal-name','excel-load-btn',
+    'kakao-box','kakao-on','kakao-key-input',   // 🚦 실시간 교통
   ].forEach(id => { $el[id] = document.getElementById(id); });
 
   // API 키 복원
   $el['api-key-input'].value = localStorage.getItem('ors_api_key') || '';
+  $el['kakao-key-input'].value = localStorage.getItem('kakao_rest_key') || '';
+  $el['kakao-on'].checked = localStorage.getItem('kakao_traffic') !== '0';
 
   map = L.map('map').setView([37.5665, 126.9780], 12);
 
@@ -1421,6 +1471,8 @@ function defaultFileName() {
 }
 
 // 핀을 끌어서 옮기면 좌표 입력칸을 고치고, 이미 찾은 경로가 있으면 자동으로 다시 계산
+let routeKakao = null;       // 카카오 경로일 때만 { at, toll, legs, traffic }
+const isKakaoRoute = () => routeFromFind && !!routeKakao && routePoints.length > 0;
 let routeFromFind = false;   // 지금 지도에 있는 경로가 '경로 찾기' 결과인지 (GPX 불러오기 경로는 제외)
 function onPinDragged(type, latlng) {
   cancelExcelLookup();
@@ -1455,6 +1507,12 @@ function computeLegs() {
   if (!routeFromFind) return null;
   const stops = getRouteStops();
   if (stops.length < 2 || routePoints.length < 2 || stopsKey(stops) !== routeStopsKey) return null;
+
+  if (isKakaoRoute()) {   // 카카오는 구간마다 거리·시간(교통 반영)을 직접 알려 줌, 고도는 없음
+    if (routeKakao.legs.length !== stops.length - 1) return null;
+    const legs = routeKakao.legs.map((l, k) => ({ name: `${stops[k].name}→${stops[k+1].name}`, dist: l.dist, sec: l.sec, up: null, down: null }));
+    return { legs, stops, total: { dist: legs.reduce((a, l) => a + l.dist, 0), sec: legs.reduce((a, l) => a + l.sec, 0), up: null, down: null } };
+  }
 
   // 경유지마다 경로 위에서 가장 가까운 점을 앞에서부터 차례로 찾아 구간 경계로 사용
   const cut = [0];
@@ -1500,13 +1558,14 @@ function renderLegTable() {
   const r = computeLegs();
   if (!r || r.stops.length < 3) { card.style.display = 'none'; return; }
   const { legs, total: T } = r;
+  const ud = (sign, v) => v === null ? '-' : sign + v;
   const rows = legs.map(l =>
-    `<tr><td>${htmlEsc(l.name)}</td><td>${distFmt(l.dist)}</td><td class="up">+${l.up}</td>
-      <td class="down">-${l.down}</td><td>${durFmt(l.sec)}</td></tr>`);
+    `<tr><td>${htmlEsc(l.name)}</td><td>${distFmt(l.dist)}</td><td class="up">${ud('+', l.up)}</td>
+      <td class="down">${ud('-', l.down)}</td><td>${durFmt(l.sec)}</td></tr>`);
   $el['leg-table'].innerHTML =
     `<tr><th>구간</th><th>거리</th><th>오르막</th><th>내리막</th><th>예상</th></tr>${rows.join('')}
-     <tr class="total"><td>합계</td><td>${distFmt(T.dist)}</td><td class="up">+${T.up}</td>
-     <td class="down">-${T.down}</td><td>${durFmt(T.sec)}</td></tr>`;
+     <tr class="total"><td>합계</td><td>${distFmt(T.dist)}</td><td class="up">${ud('+', T.up)}</td>
+     <td class="down">${ud('-', T.down)}</td><td>${durFmt(T.sec)}</td></tr>`;
   card.style.display = 'block';
 }
 
@@ -1682,6 +1741,7 @@ function selectProfile(btn) {
   document.querySelectorAll('.profile-btn').forEach(b => b.classList.remove('selected'));
   btn.classList.add('selected');
   selectedProfile = btn.dataset.profile;
+  $el['kakao-box'].hidden = selectedProfile !== 'driving-car';
 }
 
 // ──────────────────────────────────────────
@@ -1709,7 +1769,7 @@ function onCoordInput() {
 // 경로 찾기
 // ──────────────────────────────────────────
 let findBusy = false;   // 경로 계산 중 중복 요청 방지
-async function findRoute() {
+async function findRoute({ noTraffic = false } = {}) {   // noTraffic: 이번 한 번만 카카오 없이 (파일 저장용)
   if (findBusy) return;
   findBusy = true;
   track('find-route', '경로 찾기');
@@ -1736,9 +1796,21 @@ async function findRoute() {
   // 계산하는 동안 경로 유형·지점을 바꿔도 이 요청의 결과는 요청할 때 기준으로 표시
   const req = { profile: selectedProfile, key: stopsKey(getRouteStops()) };
 
+  // 자동차 + 카카오 키: 카카오(실시간 교통) 먼저
   // 1) 키가 있으면 OpenRouteService 먼저 → 2) 키가 없거나 실패하면 BRouter로 자동 대체
   let orsFailReason = null;
   try {
+    if (!noTraffic && useKakao(req.profile)) {
+      try {
+        const geojson = await fetchKakaoRoutes(coords, getKakaoKey());
+        if (seq !== routeReqSeq) return;
+        drawRoute(geojson, 'kakao', null, req);
+        return;
+      } catch (e) {
+        if (seq !== routeReqSeq) return;
+        req.kakaoFail = e.message;
+      }
+    }
     if (apiKey) {
       try {
         const geojson = await fetchOrsRoute(coords, apiKey, req.profile);
@@ -1756,6 +1828,7 @@ async function findRoute() {
     if (seq !== routeReqSeq) return;
     let msg = e.message;
     if (orsFailReason) msg = `OpenRouteService: ${orsFailReason} / BRouter: ${msg}`;
+    if (req.kakaoFail) msg = `카카오: ${req.kakaoFail} / ${msg}`;
     showError(msg);
     renderLegTable();   // 경로가 없어졌으니 구간표도 숨김
     if (isPhone()) { showHint('⚠️ 경로를 찾지 못했습니다. 메뉴에서 내용을 확인하세요.'); setTimeout(hideHint, 4000); }
@@ -1801,6 +1874,87 @@ function orsErrorText(msg) {
   }
   return msg;
 }
+
+/** 카카오모빌리티 자동차 길찾기(실시간 교통) → 다른 엔진과 같은 모양(GeoJSON). 후보가 있으면 features 여러 개 */
+async function fetchKakaoRoutes(coords, key, alternatives = false) {
+  const mid = coords.slice(1, -1);
+  if (mid.length > 30) throw new Error('경유지는 30개까지 쓸 수 있습니다.');
+  const xy = ([lng, lat]) => `${lng.toFixed(6)},${lat.toFixed(6)}`;
+  const headers = { 'Authorization': `KakaoAK ${key}` };
+  let url, init = { headers };
+  if (mid.length <= 5) {
+    const q = new URLSearchParams({ origin: xy(coords[0]), destination: xy(coords.at(-1)), alternatives: String(alternatives) });
+    if (mid.length) q.set('waypoints', mid.map(xy).join('|'));
+    url = `${KAKAO_NAVI}/directions?${q}`;
+  } else {   // 경유지 6~30개는 다중 경유지 API
+    const o = ([x, y]) => ({ x, y });
+    url = `${KAKAO_NAVI}/waypoints/directions`;
+    init = { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ origin: o(coords[0]), destination: o(coords.at(-1)), alternatives,
+        waypoints: mid.map((c, i) => ({ name: `경유지 ${i + 1}`, ...o(c) })) }) };
+  }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 15000);
+  let resp, data;
+  try {
+    resp = await fetch(url, { ...init, signal: ctrl.signal });
+    data = await resp.json().catch(() => null);
+  } catch { throw new Error('서버에 연결하지 못했습니다.'); }
+  finally { clearTimeout(timer); }
+  if (!resp.ok) {
+    if (resp.status === 401) throw new Error('REST API 키가 올바르지 않습니다.');
+    if (resp.status === 403) throw new Error('이 키로는 길찾기를 쓸 수 없습니다 (앱 설정·권한 확인).');
+    if (resp.status === 429 || data?.code === -10) throw new Error('사용 한도를 넘었습니다.');
+    throw new Error(`${data?.msg || '요청 오류'} (HTTP ${resp.status})`);
+  }
+  const routes = data?.routes || [];
+  const ok = routes.filter(r => r.result_code === 0 && r.sections?.length);
+  if (!ok.length) throw new Error(kakaoResultText(routes[0]));
+  const at = Date.now();   // 이 시각의 교통 기준
+  const features = ok.map(r => kakaoFeature(r, at)).filter(f => f.geometry.coordinates.length > 1);
+  if (!features.length) throw new Error('경로 데이터가 없습니다.');
+  return { type: 'FeatureCollection', features };
+}
+
+function kakaoResultText(r) {
+  const t = { 1: '경로를 찾지 못했습니다.', 101: '경유지 근처에 도로가 없습니다.', 102: '출발지 근처에 도로가 없습니다.',
+    103: '도착지 근처에 도로가 없습니다.', 104: '출발지와 도착지가 너무 가깝습니다(5 m 이내).',
+    105: '출발지 근처 도로가 통제 중입니다.', 106: '도착지 근처 도로가 통제 중입니다.', 107: '경유지 근처 도로가 통제 중입니다.' };
+  return t[r?.result_code] || r?.result_msg || '경로 데이터가 없습니다.';
+}
+
+function kakaoFeature(route, at) {
+  const coords = [], traffic = [], legs = [];
+  for (const sec of route.sections) {
+    legs.push({ dist: sec.distance ?? 0, sec: sec.duration ?? 0 });
+    for (const road of sec.roads || []) {
+      const v = road.vertexes || [];
+      const state = TRAFFIC[road.traffic_state] ? road.traffic_state : 0;
+      const line = [];
+      for (let i = 0; i + 1 < v.length; i += 2) {
+        line.push([v[i + 1], v[i]]);
+        const last = coords.at(-1);
+        if (!last || last[0] !== v[i] || last[1] !== v[i + 1]) coords.push([v[i], v[i + 1]]);
+      }
+      const prev = traffic.at(-1);
+      if (prev && prev.state === state) { prev.line.push(...line); prev.dist += road.distance ?? 0; }   // 같은 상태가 이어지면 한 줄로
+      else traffic.push({ state, line, dist: road.distance ?? 0 });
+    }
+  }
+  return {
+    type: 'Feature', geometry: { type: 'LineString', coordinates: coords },
+    properties: {
+      summary: { distance: route.summary?.distance ?? 0, duration: route.summary?.duration ?? 0 },
+      ascent: 0, descent: 0,
+      kakao: { at, toll: route.summary?.fare?.toll ?? 0, legs, traffic },
+    },
+  };
+}
+const kakaoNote = k => `카카오모빌리티 · ${new Date(k.at).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false })} 교통 기준`
+  + (k.toll ? ` · 통행료 ${k.toll.toLocaleString('ko-KR')}원` : '');
+// 자동차인데 실시간 교통을 못 쓴 이유
+const noTrafficNote = req => req.kakaoFail ? ` · ⚠️ 실시간 교통 미반영 (카카오: ${req.kakaoFail.replace(/\.$/, '')})`
+                                           : ' · 시간은 실시간 교통 미반영(막히지 않을 때 기준)';
 
 /** BRouter 경로 요청 → ORS와 같은 모양(GeoJSON + summary/ascent/descent)으로 변환 */
 async function fetchBrouterRoute(coords, profile = selectedProfile, altIdx = 0) {
@@ -1893,7 +2047,12 @@ async function findAlternatives() {
   const req    = { profile: selectedProfile, key: stopsKey(stops) };   // 계산 중에 바꿔도 요청 때 기준
   let engine = 'brouter', orsFailReason = null, feats = [];
   try {
-    if (apiKey && coords.length === 2) {
+    if (useKakao(req.profile)) {
+      try { feats = (await fetchKakaoRoutes(coords, getKakaoKey(), true)).features; engine = 'kakao'; }
+      catch (e) { req.kakaoFail = e.message; }
+      if (stale()) return;
+    }
+    if (!feats.length && apiKey && coords.length === 2) {
       try {
         const data = await fetchOrsRoute(coords, apiKey, req.profile,
           { alternative_routes: { target_count: 3, share_factor: 0.6, weight_factor: 1.6 } });
@@ -1916,7 +2075,7 @@ async function findAlternatives() {
     }
     if (!uniq.length) throw new Error('경로 데이터가 없습니다.');
 
-    altCands = uniq.map((f, i) => {
+    altCands = uniq.slice(0, ALT_COLORS.length).map((f, i) => {
       const pts = f.geometry.coordinates.map(c => ({ lat: c[1], lng: c[0], ele: c[2] ?? 0 }));
       const sm  = f.properties?.summary ?? {};
       return { feature: f, color: ALT_COLORS[i], dist: sm.distance ?? 0, ascent: f.properties?.ascent ?? 0,
@@ -1937,6 +2096,7 @@ async function findAlternatives() {
     if (stale()) return;
     let msg = e.message;
     if (orsFailReason) msg = `OpenRouteService: ${orsFailReason} / BRouter: ${msg}`;
+    if (req.kakaoFail) msg = `카카오: ${req.kakaoFail} / ${msg}`;
     showError(msg);
     if (isPhone()) { showHint('⚠️ 경로 후보를 찾지 못했습니다. 메뉴에서 내용을 확인하세요.'); setTimeout(hideHint, 4000); }
   } finally {
@@ -1973,11 +2133,12 @@ function selectAlt(i) {
 
   // 계산한 서비스 안내 (경유지가 있으면 ORS는 후보 기능을 쓸 수 없어 BRouter 사용)
   const n = altCands.length, { engine, orsFailReason } = altInfo;
-  let t = engine === 'ors'  ? `OpenRouteService로 경로 후보 ${n}개를 찾았습니다`
+  let t = engine === 'kakao' ? `${kakaoNote(c.feature.properties.kakao)} · 경로 후보 ${n}개`
+        : engine === 'ors'  ? `OpenRouteService로 경로 후보 ${n}개를 찾았습니다`
         : orsFailReason     ? `ℹ️ OpenRouteService ${orsFailReason.replace(/\.$/, '')} → BRouter로 경로 후보 ${n}개를 찾았습니다`
         : altInfo.hasKey    ? `ℹ️ 경유지가 있어 BRouter(무료)로 경로 후보 ${n}개를 찾았습니다`
         :                     `ℹ️ BRouter(무료)로 경로 후보 ${n}개를 찾았습니다`;
-  if (altInfo.req.profile === 'driving-car') t += ' · 시간은 실시간 교통 미반영(막히지 않을 때 기준)';
+  if (altInfo.req.profile === 'driving-car' && engine !== 'kakao') t += noTrafficNote(altInfo.req);
   $el['engine-note'].textContent = t;
 
   renderAltList();
@@ -1988,19 +2149,20 @@ function renderAltList() {
   const onlyMin = vals => { const m = Math.min(...vals); return vals.filter(v => v === m).length === 1 ? m : null; };
   const dists = altCands.map(c => Math.round(c.dist / 10)), ups = altCands.map(c => Math.round(c.ascent));
   const minD = onlyMin(dists), minA = onlyMin(ups);
-  const car  = altInfo.req.profile === 'driving-car';
+  const car  = altInfo.req.profile === 'driving-car', kakao = altInfo.engine === 'kakao';
+  const mins = altCands.map(c => Math.round(c.sec / 60)), minT = onlyMin(mins);
   // 후보끼리 비교하기 쉽게 10 km 미만은 소수 둘째 자리까지
   const km = d => d >= 1000 ? (d / 1000).toFixed(d < 10000 ? 2 : 1) + ' km' : Math.round(d) + ' m';
   $el['alt-list'].innerHTML = altCands.map((c, i) => {
-    const tags = [dists[i] === minD && '최단', !car && ups[i] === minA && '오르막 최소'].filter(Boolean);
+    const tags = [kakao && mins[i] === minT && '가장 빠름', dists[i] === minD && '최단', !car && ups[i] === minA && '오르막 최소'].filter(Boolean);
     return `<button type="button" class="alt-row${i === altSel ? ' selected' : ''}" onclick="selectAlt(${i})">
       <span class="alt-swatch" style="background:${c.color}"></span>
       <span class="alt-main"><span class="alt-name">후보 ${i + 1}</span>${tags.map(t => `<span class="alt-tag">${t}</span>`).join('')}
-        <span class="alt-stats">${km(c.dist)} · ↑${Math.round(c.ascent)} m · ${durFmt(c.sec)}</span></span>
+        <span class="alt-stats">${km(c.dist)} · ${kakao ? '' : `↑${Math.round(c.ascent)} m · `}${durFmt(c.sec)}</span></span>
     </button>`;
   }).join('');
   $el['alt-note'].textContent = altCands.length > 1
-    ? '목록이나 지도의 점선을 누르면 그 경로로 바뀝니다. GPX·엑셀·구글 어스는 고른 경로로 저장됩니다.'
+    ? '목록이나 지도의 점선을 누르면 그 경로로 바뀝니다.' + (kakao ? '' : ' GPX·엑셀·구글 어스는 고른 경로로 저장됩니다.')
     : '이 구간은 다른 길을 찾지 못했습니다. 경유지를 추가하면 원하는 길로 유도할 수 있어요.';
   $el['alt-card'].style.display = 'block';
 }
@@ -2014,7 +2176,7 @@ let routeStopsKey = '';     // 이 경로를 계산한 지점들 — 지점이 �
 const stopsKey = stops => stops.map(s => `${(+s.lat).toFixed(6)},${(+s.lng).toFixed(6)}`).join('|');
 function drawRoute(geojson, engine = 'ors', orsFailReason = null, req = {}) {
   routeFromFind = true;
-  routeEngineName = engine === 'brouter' ? 'BRouter' : 'OpenRouteService';
+  routeEngineName = { brouter: 'BRouter', kakao: '카카오모빌리티' }[engine] || 'OpenRouteService';
   routeProfile  = req.profile ?? selectedProfile;
   routeStopsKey = req.key ?? stopsKey(getRouteStops());
   if (routeLayer) map.removeLayer(routeLayer);
@@ -2023,10 +2185,18 @@ function drawRoute(geojson, engine = 'ors', orsFailReason = null, req = {}) {
 
   const feature = geojson.features?.[0];
   if (!feature) { showError('경로 데이터가 없습니다.'); return; }
+  routeKakao = feature.properties?.kakao ?? null;
 
-  routeLayer = L.geoJSON(feature, {
-    style: { color: req.color || '#3b82f6', weight: 5, opacity: 0.88 },
-  }).addTo(map);
+  const line = L.geoJSON(feature, {
+    style: { color: req.color || '#3b82f6', weight: routeKakao ? 10 : 5, opacity: 0.88 },
+  });
+  if (routeKakao) {   // 경로 선 위에 교통 상태 색을 덧그림
+    routeLayer = L.featureGroup([line, ...routeKakao.traffic.filter(t => t.line.length > 1).map(t =>
+      L.polyline(t.line, { color: TRAFFIC[t.state].color, weight: 5, opacity: 1 })
+        .bindTooltip(`${TRAFFIC[t.state].name} · ${distFmt(t.dist)}`, { sticky: true }))]);
+    routeLayer.setStyle = st => line.setStyle(st);   // 후보를 지울 때 바탕선 색만 바꿈
+  } else routeLayer = line;
+  routeLayer.addTo(map);
   if (!req.keepView) map.fitBounds(routeLayer.getBounds(), routeFitOptions());
 
   // 좌표 저장
@@ -2047,11 +2217,13 @@ function drawRoute(geojson, engine = 'ors', orsFailReason = null, req = {}) {
     ascent:  props.ascent  ?? 0,
     descent: props.descent ?? 0,
     noDifficulty: routeProfile === 'driving-car',
+    noElevation: !!routeKakao,
   });
 
   // 어느 엔진으로 계산했는지 표시
   const note = $el['engine-note'];
-  if (engine === 'brouter') {
+  if (engine === 'kakao') note.textContent = kakaoNote(routeKakao);
+  else if (engine === 'brouter') {
     note.textContent = orsFailReason
       ? `ℹ️ OpenRouteService ${orsFailReason.replace(/\.$/, '')} → BRouter로 계산했습니다`
       : 'ℹ️ BRouter(무료)로 계산했습니다 · 키를 넣으면 OpenRouteService 사용';
@@ -2059,7 +2231,7 @@ function drawRoute(geojson, engine = 'ors', orsFailReason = null, req = {}) {
   } else {
     note.textContent = 'OpenRouteService로 계산했습니다';
   }
-  if (routeProfile === 'driving-car') note.textContent += ' · 시간은 실시간 교통 미반영(막히지 않을 때 기준)';
+  if (routeProfile === 'driving-car' && engine !== 'kakao') note.textContent += noTrafficNote(req);
   note.style.display = 'block';
 
   $el['route-overlay'].style.display = 'flex';
@@ -2083,11 +2255,16 @@ let downloadFormat = 'gpx'; // 파일명 모달이 저장할 형식: 'gpx' | 'km
 
 function openGpxModal(format = 'gpx') {
   if (format === 'xlsx' ? !collectStopsForSheet().length : !routePoints.length) return;
+  if (format !== 'xlsx' && isKakaoRoute()) {
+    if (confirm('카카오 경로는 약관 때문에 파일로 저장할 수 없습니다.\n실시간 교통 없이 저장용 경로를 다시 찾을까요?\n(찾은 뒤 저장 버튼을 다시 눌러 주세요)')) findRoute({ noTraffic: true });
+    return;
+  }
   downloadFormat = format;
   const ext = { kml: 'KML', xlsx: '엑셀' }[format] || 'GPX';
   $el['gpx-modal-title'].textContent = `${{ kml: '🌍', xlsx: '📊' }[format] || '💾'} ${ext} 파일명 입력`;
   $el['gpx-modal-hint'].textContent  = `.${format} 확장자는 자동으로 붙습니다. 비워두면 기본 이름으로 저장됩니다.`
-    + (format !== 'xlsx' || computeLegs() ? ''
+    + (format === 'xlsx' && isKakaoRoute() ? ' 카카오 경로는 저장할 수 없어 「지점」 시트만 저장됩니다.'
+      : format !== 'xlsx' || computeLegs() ? ''
       : !routePoints.length ? (routeFromFind
           ? ' 지금은 찾은 경로가 없어 「지점」 시트만 저장됩니다. 「경로 찾기」로 경로를 찾으면 「구간」 시트도 들어갑니다.'
           : ' 아직 경로를 찾지 않아 「지점」 시트만 저장됩니다.')
@@ -2115,7 +2292,7 @@ function confirmGpxDownload() {
 // GPX 다운로드
 // ──────────────────────────────────────────
 function downloadGpx(customName) {
-  if (!routePoints.length) return;
+  if (!routePoints.length || isKakaoRoute()) return;
   const label = PROFILE_LABELS[shownProfile()] || '경로';
   const now   = new Date().toISOString().replace(/\.\d+Z$/, 'Z');  // GPX <time> 용 UTC 타임스탬프
 
@@ -2176,7 +2353,7 @@ function saveTextFile(text, mimeType, fileName) {
 // KML 다운로드 (구글 어스용)
 // ──────────────────────────────────────────
 function downloadKml(customName) {
-  if (!routePoints.length) return;
+  if (!routePoints.length || isKakaoRoute()) return;
   const label    = PROFILE_LABELS[shownProfile()] || '경로';
   const safeName = (customName || '').replace(/[\\/:*?"<>|&]/g, '').trim() || defaultFileName();
   const xmlName  = htmlEsc(safeName);
@@ -2748,12 +2925,26 @@ function hideError() { $el['error-box'].style.display = 'none'; }
 // ──────────────────────────────────────────
 // 고도 프로필 차트
 // ──────────────────────────────────────────
+// 카카오 경로: 고도 대신 출발→도착 순서로 교통 상태를 막대로 표시
+function drawTrafficPanel(container) {
+  $el['rib-avg-slope'].textContent = $el['rib-max-slope'].textContent = '-';
+  const sum = {};
+  routeKakao.traffic.forEach(t => { sum[t.state] = (sum[t.state] || 0) + t.dist; });
+  const bar = routeKakao.traffic.filter(t => t.dist > 0).map(t =>
+    `<span style="flex:${t.dist} 0 0;background:${TRAFFIC[t.state].color}" title="${TRAFFIC[t.state].name} ${distFmt(t.dist)}"></span>`).join('');
+  const legend = [6, 1, 2, 3, 4, 0].filter(k => sum[k] > 0).map(k =>
+    `<span><i style="background:${TRAFFIC[k].color}"></i>${TRAFFIC[k].name} ${distFmt(sum[k])}</span>`).join('');
+  container.innerHTML = `<div class="traffic-title">🚦 교통 상황 (출발 → 도착)</div>
+    <div class="traffic-bar">${bar}</div><div class="traffic-legend">${legend}</div>`;
+}
+
 function drawElevChart(points) {
   const container = $el['elev-chart'];
   if (!points || points.length < 2) { container.innerHTML = ''; return; }
 
   // ── 호버 마커 초기화 (재렌더링 시 이전 마커 제거) ──
   if (hoverRouteMarker) { map.removeLayer(hoverRouteMarker); hoverRouteMarker = null; }
+  if (isKakaoRoute()) { drawTrafficPanel(container); return; }
 
   // ── 누적 거리 계산 (origIdx: routePoints 원본 인덱스 보존) ──
   let cum = 0;
@@ -3698,7 +3889,7 @@ async function downloadXlsx(customName) {
   try { XLSX = await loadSheetJs(); }
   catch { showError('엑셀 파일을 만드는 프로그램을 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.'); return; }
   const safeName = (customName || '').replace(/[\\/:*?"<>|&]/g, '').trim() || defaultFileName();
-  const r = computeLegs();
+  const r = isKakaoRoute() ? null : computeLegs();   // 카카오 경로의 거리·시간은 저장하지 않음
 
   // 지점 시트 — 「📂 엑셀로 지점 불러오기」로 그대로 다시 불러올 수 있는 모양
   // 경로가 있으면 지점마다 고도(경로 위 가장 가까운 점)와 출발부터의 거리를 덧붙임
