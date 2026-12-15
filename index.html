@@ -857,6 +857,8 @@
     🔗 경로 공유 링크
   </button>
 
+  <div id="route-warning" role="status" style="font-size:12px;color:#92400e;line-height:1.5" hidden></div>
+
   <!-- 초기화 -->
   <button class="btn btn-outline" onclick="resetAll()">↺ 전체 초기화</button>
 
@@ -1002,6 +1004,10 @@ function track(name, title) {
 let map, startMarker, endMarker, routeLayer, viewMarker, hoverRouteMarker;
 let pickMode        = null;
 let routePoints     = [];
+let importedGpx = null;
+const SHARE_LIMIT = 32; // 출발·도착 포함
+const sameSegment = (a,b) => a.segment === b.segment;
+const stepDistance = (a,b) => sameSegment(a,b) ? haversine(a,b) : 0;
 // 🔀 경로 후보: 후보 목록, 고르지 않은 후보 선(점선), 후보를 찾은 지점들, 고른 후보 번호, 계산 정보
 let altCands = [], altLayers = [], altKey = '', altSel = 0, altInfo = null;
 // 경로 계산 요청 번호 — 초기화·GPX 불러오기 때 올려서, 그 전에 보낸 계산 결과가 늦게 와도 버림
@@ -1185,6 +1191,7 @@ function openEarthView() {
 function openInGoogleEarth() {
   track('google-earth', '구글 어스에서 보기');
   if (!routePoints.length) { openEarthView(); return; }
+  if (!canExportRoute()) return;
   if (isKakaoRoute()) {   // 카카오 경로는 파일로 내보내지 않음 → 지금 영역만
     openEarthView();
     showHint('카카오 경로는 파일로 내보낼 수 없어 지금 보이는 곳만 열었습니다'); setTimeout(hideHint, 4500);
@@ -1200,7 +1207,7 @@ function closeEarthModal() {
 // 구글 어스를 경로가 다 보이게 연 뒤 KML 파일 저장 (새 탭을 먼저 열어야 팝업 차단을 피함)
 function openEarthWithRoute() {
   closeEarthModal();
-  if (!routePoints.length) return;
+  if (!canExportRoute()) return;
   const b = L.latLngBounds(routePoints.map(p => [p.lat, p.lng]));
   const ns = map.distance(b.getSouthWest(), b.getNorthWest());
   const ew = map.distance(b.getSouthWest(), b.getSouthEast());
@@ -1784,20 +1791,45 @@ function selectProfile(btn) {
 // ──────────────────────────────────────────
 // 입력 유효성
 // ──────────────────────────────────────────
-function onCoordInput() {
-  const hasEndpoints =
-    $el['start-lat'].value && $el['start-lng'].value &&
-    $el['goal-lat'].value  && $el['goal-lng'].value;
-  const wpOk = wpIds.every(id => {
+const recalcMessage = '지점이 바뀌었습니다. GPX·KML 저장 전 경로를 다시 찾아 주세요.';
+function routeMatchesInputs() {
+  return !!$el['start-lat'].value && !!$el['start-lng'].value &&
+    !!$el['goal-lat'].value && !!$el['goal-lng'].value && validWaypoints() &&
+    stopsKey(getRouteStops()) === routeStopsKey;
+}
+function canExportRoute() {
+  if (!routePoints.length) return false;
+  if (routeMatchesInputs()) return true;
+  showError(recalcMessage);
+  return false;
+}
+function shareWarning() {
+  if (importedGpx?.segments.length > 1) return '여러 구간은 링크 대신 원본 GPX 파일로 공유해 주세요.';
+  return getRouteStops().length > SHARE_LIMIT ? `공유 링크는 출발·도착 포함 ${SHARE_LIMIT}개 지점까지 가능합니다.` : '';
+}
+function validWaypoints() {
+  return wpIds.every(id => {
     const lat = document.getElementById(`wp-lat-${id}`).value;
     const lng = document.getElementById(`wp-lng-${id}`).value;
     if (!lat && !lng && wpNames[id]) return false;   // 이름만 있고 위치를 아직 안 정한 경유지
     return !!lat === !!lng; // 둘 다 입력됐거나 둘 다 비어 있으면 유효
   });
+}
+function onCoordInput() {
+  const hasEndpoints =
+    $el['start-lat'].value && $el['start-lng'].value &&
+    $el['goal-lat'].value  && $el['goal-lng'].value;
+  const wpOk = validWaypoints();
   $el['find-btn'].disabled = !(hasEndpoints && wpOk);   // 키가 없어도 BRouter로 찾을 수 있음
   $el['alt-btn'].disabled  = $el['find-btn'].disabled;
   if (altCands.length && stopsKey(getRouteStops()) !== altKey) clearAlts();   // 지점이 바뀌면 옛 후보는 지움
-  $el['share-btn'].disabled = !(hasEndpoints && wpOk);
+  const warning = shareWarning();
+  $el['share-btn'].disabled = !(hasEndpoints && wpOk) || !!warning;
+  const stale = routePoints.length && !routeMatchesInputs();
+  setDownloadEnabled(routePoints.length && !stale);
+  const msg = document.getElementById('route-warning');
+  msg.textContent = [stale && recalcMessage, warning].filter(Boolean).join(' ');
+  msg.hidden = !msg.textContent;
   $el['xlsx-btn'].disabled = !collectStopsForSheet().length;
   updateTransitMenu();
   if (routeFromFind) renderLegTable();   // 지점이 바뀌면 옛 경로의 구간표는 숨김 (다시 찾으면 나타남)
@@ -1814,6 +1846,7 @@ async function findRoute({ noTraffic = false } = {}) {   // noTraffic: 이번 �
   const seq = ++routeReqSeq;
   hideError(); setLoading(true);
   clearAlts();
+  importedGpx = null;
   routePoints = [];
   setDownloadEnabled(false);
   $el['route-overlay'].style.display = 'none';
@@ -2213,6 +2246,7 @@ let routeProfile = '';      // 이 경로를 계산한 경로 유형 (그 뒤 �
 let routeStopsKey = '';     // 이 경로를 계산한 지점들 — 지점이 바뀌면 구간 정보를 쓰지 않음
 const stopsKey = stops => stops.map(s => `${(+s.lat).toFixed(6)},${(+s.lng).toFixed(6)}`).join('|');
 function drawRoute(geojson, engine = 'ors', orsFailReason = null, req = {}) {
+  importedGpx = null;
   routeFromFind = true;
   routeEngineName = { brouter: 'BRouter', kakao: '카카오모빌리티' }[engine] || 'OpenRouteService';
   routeProfile  = req.profile ?? selectedProfile;
@@ -2274,7 +2308,7 @@ function drawRoute(geojson, engine = 'ors', orsFailReason = null, req = {}) {
 
   $el['route-overlay'].style.display = 'flex';
   closeMobileMenu();
-  setDownloadEnabled(true);
+  onCoordInput();
   drawElevChart(routePoints);
   showResetBtn();
   renderLegTable();
@@ -2293,6 +2327,7 @@ let downloadFormat = 'gpx'; // 파일명 모달이 저장할 형식: 'gpx' | 'km
 
 function openGpxModal(format = 'gpx') {
   if (format === 'xlsx' ? !collectStopsForSheet().length : !routePoints.length) return;
+  if (format !== 'xlsx' && !canExportRoute()) return;
   if (format !== 'xlsx' && isKakaoRoute()) {
     if (confirm('카카오 경로는 약관 때문에 파일로 저장할 수 없습니다.\n실시간 교통 없이 저장용 경로를 다시 찾을까요?\n(찾은 뒤 저장 버튼을 다시 눌러 주세요)')) findRoute({ noTraffic: true });
     return;
@@ -2329,8 +2364,28 @@ function confirmGpxDownload() {
 
 // GPX 다운로드
 // ──────────────────────────────────────────
+function exportWaypoints() {
+  const stops = getRouteStops();
+  if (importedGpx?.waypoints.length) {
+    const { ordered, waypoints, names } = importedGpx;
+    return waypoints.map((p,i) => ({ ...p,
+      name: ordered && names[i] !== stops[i].name ? stops[i].name : p.name,
+      style: !ordered ? 'wp' : i === 0 ? 'start' : i === waypoints.length-1 ? 'end' : 'wp' }));
+  }
+  return stops.map((p,i) => {
+    if (i === 0) return { ...routePoints[0], name: placeNames.start || '출발지', style:'start' };
+    if (i === stops.length-1) return { ...routePoints.at(-1), name: placeNames.end || '도착지', style:'end' };
+    return { ...p, style:'wp' };
+  });
+}
+function pointXml(tag,p) {
+  const ele = p.noElevation || p.ele == null || (tag === 'wpt' && !importedGpx) ? '' : `<ele>${p.ele}</ele>`;
+  const time = p.time ? `<time>${htmlEsc(p.time)}</time>` : '';
+  const name = p.name ? `<name>${htmlEsc(p.name)}</name>` : '';
+  return `<${tag} lat="${p.lat.toFixed(7)}" lon="${p.lng.toFixed(7)}">${ele}${time}${name}</${tag}>`;
+}
 function downloadGpx(customName) {
-  if (!routePoints.length || isKakaoRoute()) return;
+  if (!canExportRoute() || isKakaoRoute()) return;
   const label = PROFILE_LABELS[shownProfile()] || '경로';
   const now   = new Date().toISOString().replace(/\.\d+Z$/, 'Z');  // GPX <time> 용 UTC 타임스탬프
 
@@ -2339,16 +2394,11 @@ function downloadGpx(customName) {
   // XML 요소 내에 삽입할 안전한 이름 (추가 이스케이프)
   const xmlName  = htmlEsc(safeName);
 
-  const wptTags = wpIds.map((id, idx) => {
-    const lat = document.getElementById(`wp-lat-${id}`).value;
-    const lng = document.getElementById(`wp-lng-${id}`).value;
-    if (!lat || !lng) return '';
-    return `  <wpt lat="${(+lat).toFixed(7)}" lon="${(+lng).toFixed(7)}">\n    <name>${htmlEsc(wpNames[id] || `경유지 ${idx+1}`)}</name>\n  </wpt>`;
-  }).filter(Boolean).join('\n');
-
-  const trkpts = routePoints.map(p =>
-    `      <trkpt lat="${p.lat.toFixed(7)}" lon="${p.lng.toFixed(7)}">\n        <ele>${p.ele.toFixed(1)}</ele>\n      </trkpt>`
-  ).join('\n');
+  const wptTags = exportWaypoints().map(p => pointXml('wpt',p)).join('\n');
+  const trkpts = (importedGpx?.segments || [routePoints]).map((group,i) => {
+    const split = i && group[0].newTrack ? `</trk><trk><name>${xmlName}</name>` : '';
+    return split + '<trkseg>\n' + group.map(p => pointXml('trkpt',p)).join('\n') + '\n</trkseg>';
+  }).join('\n');
 
   const gpx = `<?xml version="1.0" encoding="UTF-8"?>
 <gpx version="1.1" creator="GPX경로도우미"
@@ -2359,17 +2409,10 @@ function downloadGpx(customName) {
     <name>${xmlName}</name>
     <time>${now}</time>
   </metadata>
-  <wpt lat="${routePoints[0].lat.toFixed(7)}" lon="${routePoints[0].lng.toFixed(7)}">
-    <name>${htmlEsc(placeNames.start || '출발지')}</name>
-  </wpt>
-${wptTags ? wptTags + '\n' : ''}  <wpt lat="${routePoints.at(-1).lat.toFixed(7)}" lon="${routePoints.at(-1).lng.toFixed(7)}">
-    <name>${htmlEsc(placeNames.end || '도착지')}</name>
-  </wpt>
+${wptTags}
   <trk>
     <name>${xmlName}</name>
-    <trkseg>
-${trkpts}
-    </trkseg>
+    ${trkpts}
   </trk>
 </gpx>`;
 
@@ -2391,25 +2434,21 @@ function saveTextFile(text, mimeType, fileName) {
 // KML 다운로드 (구글 어스용)
 // ──────────────────────────────────────────
 function downloadKml(customName) {
-  if (!routePoints.length || isKakaoRoute()) return;
+  if (!canExportRoute() || isKakaoRoute()) return;
   const label    = PROFILE_LABELS[shownProfile()] || '경로';
   const safeName = (customName || '').replace(/[\\/:*?"<>|&]/g, '').trim() || defaultFileName();
   const xmlName  = htmlEsc(safeName);
 
   // KML 좌표 순서는 경도,위도,고도
-  const coords = routePoints.map(p => `${p.lng.toFixed(7)},${p.lat.toFixed(7)},${p.ele.toFixed(1)}`).join(' ');
-
-  // 출발·경유·도착 지점
-  const pts = [{ name: placeNames.start || '출발지', style: 'start', lat: routePoints[0].lat, lng: routePoints[0].lng }];
-  wpIds.forEach((id, idx) => {
-    const lat = parseFloat(document.getElementById(`wp-lat-${id}`).value);
-    const lng = parseFloat(document.getElementById(`wp-lng-${id}`).value);
-    if (!isNaN(lat) && !isNaN(lng)) pts.push({ name: wpNames[id] || `경유지 ${idx + 1}`, style: 'wp', lat, lng });
+  const lines = (importedGpx?.segments || [routePoints]).map(group => {
+    const coords = group.map(p => `${p.lng.toFixed(7)},${p.lat.toFixed(7)},${p.ele}`).join(' ');
+    return `<LineString><tessellate>1</tessellate><altitudeMode>clampToGround</altitudeMode><coordinates>${coords}</coordinates></LineString>`;
   });
-  pts.push({ name: placeNames.end || '도착지', style: 'end', lat: routePoints.at(-1).lat, lng: routePoints.at(-1).lng });
+  const geometry = lines.length > 1 ? `<MultiGeometry>${lines.join('\n')}</MultiGeometry>` : lines[0];
+  const pts = exportWaypoints();
 
   const placemarks = pts.map(p => `    <Placemark>
-      <name>${htmlEsc(p.name)}</name>
+      <name>${htmlEsc(p.name || '지점')}</name>
       <styleUrl>#${p.style}</styleUrl>
       <Point><coordinates>${p.lng.toFixed(7)},${p.lat.toFixed(7)},0</coordinates></Point>
     </Placemark>`).join('\n');
@@ -2429,11 +2468,7 @@ ${pin('end', 'ff4444ef')}
     <Placemark>
       <name>${xmlName}</name>
       <styleUrl>#route</styleUrl>
-      <LineString>
-        <tessellate>1</tessellate>
-        <altitudeMode>clampToGround</altitudeMode>
-        <coordinates>${coords}</coordinates>
-      </LineString>
+      ${geometry}
     </Placemark>
 ${placemarks}
   </Document>
@@ -2468,6 +2503,7 @@ function resetAll() {
   setNeedFind('start', false); setNeedFind('end', false);
   closeCands('start'); closeCands('end');
   showExcelStatus('');
+  importedGpx = null;
   routePoints = [];
   routeFromFind = false;
   $el['engine-note'].style.display = 'none';
@@ -2482,9 +2518,7 @@ function resetAll() {
   setDownloadEnabled(false);
   document.getElementById('tmenu-card').style.display = 'none';
   updateTransitMenu();
-  $el['find-btn'].disabled         = true;
-  $el['share-btn'].disabled        = true;
-  $el['xlsx-btn'].disabled         = true;
+  onCoordInput();
   if (gpsWatchId !== null) updateGpsStatus();   // 내 위치 켜져 있으면 진행 정보만 지움
   $el['reset-btn'].style.display   = 'none';
   $el['search-results'].innerHTML  = '';
@@ -2519,42 +2553,49 @@ function parseAndDisplayGpx(xmlStr, fileName) {
   const xml = new DOMParser().parseFromString(xmlStr, 'application/xml');
   if (xml.querySelector('parsererror')) throw new Error('XML 형식이 올바르지 않습니다');
 
-  // ── 트랙 포인트 추출 (trkpt 우선, 없으면 rtept 폴백) ──
-  const trkpts = [...xml.querySelectorAll('trkpt')];
-  const rtepts = trkpts.length ? [] : [...xml.querySelectorAll('rtept')];
-  const rawPts = trkpts.length ? trkpts : rtepts;
-  if (!rawPts.length) throw new Error('경로 데이터(trkpt/rtept)가 없습니다. 트랙 또는 루트를 포함한 GPX 파일인지 확인하세요.');
-
-  const points = rawPts.map(pt => ({
-    lat: parseFloat(pt.getAttribute('lat')),
-    lng: parseFloat(pt.getAttribute('lon')),
-    ele: parseFloat(pt.querySelector('ele')?.textContent ?? '0') || 0,
-    time: pt.querySelector('time')?.textContent ?? null,
-  })).filter(p => !isNaN(p.lat) && !isNaN(p.lng));
-
-  if (points.length < 2) throw new Error('유효한 좌표가 2개 미만입니다.');
-
-  cancelExcelLookup();
-  cancelRouteRequests();
-  clearAlts();
-  // ── 기존 레이어 정리 ──
-  if (routeLayer)       { map.removeLayer(routeLayer);       routeLayer       = null; }
-  if (startMarker)      { map.removeLayer(startMarker);      startMarker      = null; }
-  if (endMarker)        { map.removeLayer(endMarker);        endMarker        = null; }
-  if (viewMarker)       { map.removeLayer(viewMarker);       viewMarker       = null; }
-  if (hoverRouteMarker) { map.removeLayer(hoverRouteMarker); hoverRouteMarker = null; }
-  [...wpIds].forEach(id => removeWaypoint(id));
-
-  // ── 경로 폴리라인 그리기 (보라색으로 GPX 구분) ──
-  const latlngs = points.map(p => [p.lat, p.lng]);
-  routeLayer = L.polyline(latlngs, { color: '#8b5cf6', weight: 5, opacity: 0.88 }).addTo(map);
+  // 파싱이 끝난 뒤에만 이전 화면을 지운다. 트랙·구간 경계를 별도로 보관한다.
+  const readPoint = pt => {
+    const lat = Number(pt.getAttribute('lat')), lng = Number(pt.getAttribute('lon'));
+    if (!pt.getAttribute('lat')?.trim() || !pt.getAttribute('lon')?.trim() ||
+        !(Math.abs(lat) <= 90 && Math.abs(lng) <= 180)) throw new Error('좌표가 올바르지 않습니다.');
+    const elevation = pt.querySelector('ele')?.textContent.trim();
+    return { lat, lng, ele: Number.isFinite(+elevation) ? +elevation : 0,
+      noElevation: !elevation, time: pt.querySelector('time')?.textContent.trim(),
+      name: pt.querySelector('name')?.textContent.trim() };
+  };
+  const hasTrack = !!xml.querySelector('trkpt');
+  const segments = [];
+  let previousTrack;
+  for (const node of xml.querySelectorAll(hasTrack ? 'trkseg' : 'rte')) {
+    const segment = segments.length;
+    const group = [...node.querySelectorAll(hasTrack ? 'trkpt' : 'rtept')].map(pt => ({
+      ...readPoint(pt), segment, newTrack: hasTrack && node.parentNode !== previousTrack
+    }));
+    if (group.length) { segments.push(group); previousTrack = node.parentNode; }
+  }
+  const points = segments.flat();
+  if (points.length < 2) throw new Error('경로에 유효한 좌표가 2개 이상 필요합니다.');
+  const waypoints = [...xml.querySelectorAll('wpt')].map(readPoint);
+  const start = points[0], end = points.at(-1);
+  // 앱이 저장한 순서 있는 지점과 일반 GPX의 독립 관심 지점을 구분한다.
+  const ordered = waypoints.length >= 2 && haversine(start,waypoints[0]) < 1 &&
+    haversine(end,waypoints.at(-1)) < 1 && waypoints.length <= 200;
+  const stops = ordered ? waypoints : [start,end];
+  resetAll();
+  closeEarthModal();
+  applyPickedCoord('start', L.latLng(start.lat,start.lng));
+  setPlaceName('start', stops[0].name);
+  for (const p of stops.slice(1,-1)) {
+    addWaypoint(L.latLng(p.lat,p.lng));
+    setPlaceName('wp-' + wpIds.at(-1), p.name);
+  }
+  applyPickedCoord('end', L.latLng(end.lat,end.lng));
+  setPlaceName('end', stops.at(-1).name);
+  routeStopsKey = stopsKey(getRouteStops());
+  importedGpx = { segments, waypoints, ordered, names: getRouteStops().map(s => s.name) };
+  const lines = segments.map(group => group.map(p => [p.lat,p.lng]));
+  routeLayer = L.polyline(lines, { color: '#8b5cf6', weight: 5, opacity: 0.88 }).addTo(map);
   map.fitBounds(routeLayer.getBounds(), routeFitOptions());
-
-  // ── 출발·도착 마커 ──
-  startMarker = L.marker([points[0].lat, points[0].lng],
-    { icon: makeCircleIcon('#22c55e', 'S', 12) }).addTo(map).bindTooltip('출발지');
-  endMarker   = L.marker([points.at(-1).lat, points.at(-1).lng],
-    { icon: makeCircleIcon('#ef4444', 'E', 12) }).addTo(map).bindTooltip('도착지');
 
   routePoints = points;
   routeFromFind = false;
@@ -2562,17 +2603,17 @@ function parseAndDisplayGpx(xmlStr, fileName) {
   // ── 통계 계산 ──
   let dist = 0, ascent = 0, descent = 0;
   for (let i = 1; i < points.length; i++) {
+    if (!sameSegment(points[i-1],points[i])) continue;
     dist += haversine(points[i-1], points[i]);
     const de = points[i].ele - points[i-1].ele;
     if (de > 0) ascent += de; else descent -= de;
   }
 
   // ── 소요 시간 (time 태그가 있으면 실제 기록 시간, 없으면 예상 등산 시간) ──
-  let durText = durFmt(estimateHikeSeconds(points));
-  if (points[0].time && points.at(-1).time) {
-    const sec = (new Date(points.at(-1).time) - new Date(points[0].time)) / 1000;
-    if (sec > 0) durText = durFmt(sec);
-  }
+  const durText = durFmt(segments.reduce((sum, group) => {
+    const sec = (Date.parse(group.at(-1).time) - Date.parse(group[0].time)) / 1000;
+    return sum + (sec > 0 ? sec : estimateHikeSeconds(group));
+  }, 0));
   $el['engine-note'].style.display = 'none';
 
   // ── 정보 바 업데이트 ──
@@ -2581,11 +2622,11 @@ function parseAndDisplayGpx(xmlStr, fileName) {
   // ── 오버레이 표시 및 고도 차트 그리기 ──
   $el['route-overlay'].style.display = 'flex';
   closeMobileMenu();
-  setDownloadEnabled(true);
+  onCoordInput();
   drawElevChart(routePoints);
   showResetBtn();
   hideError();
-  renderLegTable();                       // GPX 경로는 경유지 정보가 없어 표를 숨김
+  renderLegTable();                       // 불러온 경로에는 계산된 구간표가 없음
   if (gpsWatchId !== null) updateGpsStatus();
 }
 
@@ -3011,10 +3052,15 @@ function drawElevChart(points) {
   let cum = 0;
   const raw = [];
   for (let i = 0; i < points.length; i++) {
-    if (i > 0) cum += haversine(points[i - 1], points[i]);
+    if (i > 0) cum += stepDistance(points[i - 1], points[i]);
     raw.push({ dist: cum, ele: points[i].ele, origIdx: i });
   }
   const totalDist = cum;
+  if (!totalDist) {
+    container.textContent = '경로 구간의 이동 거리가 없습니다.';
+    $el['rib-avg-slope'].textContent = $el['rib-max-slope'].textContent = '-';
+    return;
+  }
 
   // ── 고도 이동평균 스무딩 (DEM 수직 노이즈 제거, 반경 3 → 총 7포인트 윈도우) ──
   // SRTM 기반 고도는 산악지형에서 ±5~16 m 수직 오차를 가지므로
@@ -3022,7 +3068,8 @@ function drawElevChart(points) {
   const WIN = 3;
   const smoothed = raw.map((d, i) => {
     const s = Math.max(0, i - WIN), e = Math.min(raw.length - 1, i + WIN);
-    const avgEle = raw.slice(s, e + 1).reduce((sum, p) => sum + p.ele, 0) / (e - s + 1);
+    const windowPts = raw.slice(s,e+1).filter(p => sameSegment(points[p.origIdx],points[i]));
+    const avgEle = windowPts.reduce((sum,p) => sum+p.ele,0) / windowPts.length;
     return { dist: d.dist, ele: avgEle, origIdx: d.origIdx };
   });
 
@@ -3030,7 +3077,8 @@ function drawElevChart(points) {
   const MAX = 300;
   const step = Math.ceil(smoothed.length / MAX);
   const data = smoothed.length > MAX
-    ? smoothed.filter((_, i) => i % step === 0 || i === smoothed.length - 1)
+    ? smoothed.filter((_, i) => i % step === 0 || i === smoothed.length - 1 ||
+        !sameSegment(points[i-1],points[i]) || !sameSegment(points[i],points[i+1]))
     : smoothed;
 
   // ── 경사도 → 색상 ──
@@ -3071,6 +3119,10 @@ function drawElevChart(points) {
   const slopes = [], segs = [], strip = [];
   let wSum = 0, wTot = 0, maxSlope = 0;
   for (let i = 1; i < data.length; i++) {
+    if (!sameSegment(points[data[i-1].origIdx],points[data[i].origIdx])) {
+      slopes.push({pct:0, abs:0});
+      continue;
+    }
     const hDist   = Math.max(data[i].dist - data[i-1].dist, 0.1); // 수평 거리 (0 방지)
     const eleDiff = data[i].ele - data[i-1].ele;                   // 고도 차 (부호 있음)
     const pct     = eleDiff / hDist * 100;                         // 경사도 (%)
@@ -3305,6 +3357,7 @@ loadSharedRoute();
 // 경로 공유 링크 (?route=위도,경도;위도,경도;...&mode=프로필)
 // ──────────────────────────────────────────
 function buildShareUrl() {
+  if (shareWarning() || $el['share-btn'].disabled) return '';
   const pts = [[$el['start-lat'].value, $el['start-lng'].value]];
   for (const id of wpIds) {
     const la = document.getElementById(`wp-lat-${id}`).value, ln = document.getElementById(`wp-lng-${id}`).value;
@@ -3320,6 +3373,7 @@ function buildShareUrl() {
 
 async function shareRoute() {
   const url = buildShareUrl();
+  if (!url) return;
   // 휴대폰: 공유 창(카카오톡·문자 등), PC: 클립보드 복사
   if (isPhone() && navigator.share) {
     try { await navigator.share({ title: 'GPX 경로', url }); return; }
@@ -3341,7 +3395,8 @@ function loadSharedRoute() {
   if (!raw) return;
   const pts = raw.split(';').map(t => t.split(',').map(Number))
     .filter(([la, ln]) => isFinite(la) && isFinite(ln) && Math.abs(la) <= 90 && Math.abs(ln) <= 180);
-  if (pts.length < 2 || pts.length > 30) return;
+  if (pts.length > SHARE_LIMIT) return showError(`공유 링크는 지점 ${SHARE_LIMIT}개까지 지원합니다.`);
+  if (pts.length < 2 || pts.length !== raw.split(';').length) return showError('공유 링크의 좌표가 올바르지 않습니다.');
   const mode = params.get('mode');
   const btn = document.querySelector(`.profile-btn[data-profile="${mode}"]`);
   if (btn) selectProfile(btn);
@@ -3960,7 +4015,7 @@ async function downloadXlsx(customName) {
   const head = ['구분', '장소명', '위도', '경도'];
   if (r) head.push('고도(m)', '출발부터(km)');
   const cum = [0];
-  for (let i = 1; i < routePoints.length; i++) cum.push(cum[i - 1] + haversine(routePoints[i - 1], routePoints[i]));
+  for (let i = 1; i < routePoints.length; i++) cum.push(cum[i - 1] + stepDistance(routePoints[i - 1], routePoints[i]));
   let from = 0;
   const pointRows = stops.map(st => {
     const row = [st.role, st.name, st.lat, st.lng];
@@ -4167,7 +4222,7 @@ function updateGpsStatus() {
     routePoints.forEach((p, i) => { const d = map.distance(ll, [p.lat, p.lng]); if (d < best) { best = d; bestIdx = i; } });
     let done = 0, total = 0;
     for (let i = 1; i < routePoints.length; i++) {
-      const d = haversine(routePoints[i-1], routePoints[i]);
+      const d = stepDistance(routePoints[i-1], routePoints[i]);
       total += d; if (i <= bestIdx) done += d;
     }
     html = best <= Math.max(80, acc)
