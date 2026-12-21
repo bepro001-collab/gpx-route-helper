@@ -1103,7 +1103,8 @@ function estimateHikeSeconds(points, speedFactor = 0.8) {
     segDist += haversine(points[i-1], points[i]);
     if (segDist >= 50 || i === points.length - 1) {
       if (segDist > 0) {
-        const slope = ((points[i].ele ?? 0) - (base.ele ?? 0)) / segDist;
+        // 경사는 ±100%로 제한: 고도가 튀는 점이나 아주 짧은 마지막 구간 때문에 시간이 폭주하지 않게
+        const slope = Math.max(-1, Math.min(1, ((points[i].ele ?? 0) - (base.ele ?? 0)) / segDist));
         const kmh   = speedFactor * 6 * Math.exp(-3.5 * Math.abs(slope + 0.05));
         hours += (segDist / 1000) / kmh;
       }
@@ -2548,6 +2549,32 @@ function loadGpxFile(input) {
   reader.readAsText(file, 'UTF-8');
 }
 
+/**
+ * 고도가 빠진 경로점(noElevation)을 앞뒤 고도로 거리 비례 보간해 ele를 채운다.
+ * 앞·뒤 한쪽에만 고도가 있으면 가장 가까운 고도를 그대로 쓴다.
+ * noElevation 표시는 그대로 두므로 GPX·KML로 다시 저장할 때는 원본처럼 고도를 넣지 않는다.
+ * 반환: 고도가 있는 경로점이 하나라도 있으면 true
+ */
+function fillMissingElevation(points) {
+  const known = [];
+  for (let i = 0; i < points.length; i++) if (!points[i].noElevation) known.push(i);
+  if (!known.length) return false;
+  if (known.length === points.length) return true;
+  const cum = [0];   // 파일 순서대로의 누적 거리 (구간 사이 빈 곳도 직선으로 포함)
+  for (let i = 1; i < points.length; i++) cum.push(cum[i-1] + haversine(points[i-1], points[i]));
+  const first = known[0], last = known.at(-1);
+  for (let i = 0; i < first; i++) points[i].ele = points[first].ele;                 // 맨 앞 빈 곳
+  for (let i = last + 1; i < points.length; i++) points[i].ele = points[last].ele;   // 맨 뒤 빈 곳
+  for (let k = 0; k + 1 < known.length; k++) {                                        // 고도 있는 두 점 사이
+    const a = known[k], b = known[k + 1], span = cum[b] - cum[a];
+    for (let i = a + 1; i < b; i++) {
+      const t = span > 0 ? (cum[i] - cum[a]) / span : 0;
+      points[i].ele = points[a].ele + (points[b].ele - points[a].ele) * t;
+    }
+  }
+  return true;
+}
+
 function parseAndDisplayGpx(xmlStr, fileName) {
   // ── XML 파싱 ──
   const xml = new DOMParser().parseFromString(xmlStr, 'application/xml');
@@ -2559,8 +2586,9 @@ function parseAndDisplayGpx(xmlStr, fileName) {
     if (!pt.getAttribute('lat')?.trim() || !pt.getAttribute('lon')?.trim() ||
         !(Math.abs(lat) <= 90 && Math.abs(lng) <= 180)) throw new Error('좌표가 올바르지 않습니다.');
     const elevation = pt.querySelector('ele')?.textContent.trim();
-    return { lat, lng, ele: Number.isFinite(+elevation) ? +elevation : 0,
-      noElevation: !elevation, time: pt.querySelector('time')?.textContent.trim(),
+    const hasEle = !!elevation && Number.isFinite(+elevation);   // 비었거나 숫자가 아니면 고도 없음
+    return { lat, lng, ele: hasEle ? +elevation : 0,
+      noElevation: !hasEle, time: pt.querySelector('time')?.textContent.trim(),
       name: pt.querySelector('name')?.textContent.trim() };
   };
   const hasTrack = !!xml.querySelector('trkpt');
@@ -2575,6 +2603,7 @@ function parseAndDisplayGpx(xmlStr, fileName) {
   }
   const points = segments.flat();
   if (points.length < 2) throw new Error('경로에 유효한 좌표가 2개 이상 필요합니다.');
+  const hasElevation = fillMissingElevation(points);
   const waypoints = [...xml.querySelectorAll('wpt')].map(readPoint);
   const start = points[0], end = points.at(-1);
   // 앱이 저장한 순서 있는 지점과 일반 GPX의 독립 관심 지점을 구분한다.
@@ -2616,8 +2645,8 @@ function parseAndDisplayGpx(xmlStr, fileName) {
   }, 0));
   $el['engine-note'].style.display = 'none';
 
-  // ── 정보 바 업데이트 ──
-  updateInfoBar({ dist, durText, ascent, descent });
+  // ── 정보 바 업데이트 (고도가 전혀 없으면 오르막·내리막·난이도는 '-') ──
+  updateInfoBar({ dist, durText, ascent, descent, noElevation: !hasElevation, noDifficulty: !hasElevation });
 
   // ── 오버레이 표시 및 고도 차트 그리기 ──
   $el['route-overlay'].style.display = 'flex';
@@ -3047,6 +3076,11 @@ function drawElevChart(points) {
   // ── 호버 마커 초기화 (재렌더링 시 이전 마커 제거) ──
   if (hoverRouteMarker) { map.removeLayer(hoverRouteMarker); hoverRouteMarker = null; }
   if (isKakaoRoute()) { drawTrafficPanel(container); return; }
+  if (points.every(p => p.noElevation)) {   // 고도가 전혀 없는 GPX: 가짜 평지 그래프 대신 안내
+    container.textContent = '이 GPX에는 고도 정보가 없어 고도 그래프와 경사를 표시하지 않습니다. 예상 시간은 평지 기준입니다.';
+    $el['rib-avg-slope'].textContent = $el['rib-max-slope'].textContent = '-';
+    return;
+  }
 
   // ── 누적 거리 계산 (origIdx: routePoints 원본 인덱스 보존) ──
   let cum = 0;
